@@ -66,5 +66,8 @@ def sync_snapshot(workdir, row, dry_run, run, output, clone, SyncError,
     run(dest, 'commit', '--quiet', '-m',
         'chore: track upstream source snapshot (exclude workflows)')
     run(dest, 'push', '--quiet', 'origin', 'HEAD:refs/heads/upstream-track')
+    verified = output(dest, 'ls-remote', '--exit-code', 'origin', 'refs/heads/upstream-track').split()
+    if verified != [output(dest, 'rev-parse', 'HEAD'), 'refs/heads/upstream-track']:
+        raise SyncError('REMOTE_VERIFICATION_FAILED')
     return ('initialized upstream-track' if initial
             else 'updated upstream-track'), current[:12]

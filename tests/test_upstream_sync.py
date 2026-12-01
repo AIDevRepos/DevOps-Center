@@ -93,6 +93,51 @@ class SanitizedTrackTests(unittest.TestCase):
         self.assertEqual(self.git(self.source, 'diff', '--exit-code', 'main', 'FETCH_HEAD',
                                   '--', '.', ':(exclude).github/workflows'), '')
 
+
+    def test_handoff_on_update_and_no_change_not_dry_run(self):
+        self.row['afterSyncEvent'] = 'example-source-ready'
+        requests = []
+        class Response:
+            status = 204
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+        def opened(request, timeout):
+            requests.append(json.loads(request.data))
+            self.assertEqual(request.full_url,
+                             'https://api.github.com/repos/example-org/example-project/dispatches')
+            self.assertEqual(timeout, 30)
+            return Response()
+        original_output = sync.output
+        def with_controller_sha(cwd, *args):
+            if Path(cwd) == Path(sync.__file__).resolve().parents[1] and args == ('rev-parse', 'HEAD'):
+                return 'a' * 40
+            return original_output(cwd, *args)
+        with patch.dict(os.environ, {'GH_SYNC_TOKEN': 'fixture',
+                                     'GITHUB_REPOSITORY': 'example-org/controller',
+                                     'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1'}), \
+             patch.object(sync, 'output', side_effect=with_controller_sha), \
+             patch.object(sync.urllib.request, 'urlopen', side_effect=opened):
+            self.invoke(dry_run=True)
+            self.assertEqual(requests, [])
+            self.invoke()
+            self.invoke()
+        self.assertEqual(len(requests), 2)
+        p = requests[0]['client_payload']
+        self.assertEqual(p['tracking_sha'], self.tracking_sha())
+        self.assertEqual(p['source_sha'], self.git(self.source, 'rev-parse', 'main'))
+        self.assertEqual(p['owner_sha'], self.product_sha)
+        self.assertEqual(p['sync_workflow_sha'], 'a' * 40)
+        self.assertEqual(p['run']['id'], '123')
+        self.assertEqual(requests[0], requests[1])
+
+    def test_handoff_failure_retains_verified_tracker(self):
+        self.row['afterSyncEvent'] = 'example-source-ready'
+        with patch.dict(os.environ, {'GH_SYNC_TOKEN': 'fixture'}), \
+             patch.object(sync.urllib.request, 'urlopen', side_effect=OSError('fixture')):
+            with self.assertRaisesRegex(sync.SyncError, 'TRACKING_VERIFIED_HANDOFF_FAILED'):
+                self.invoke()
+        self.assert_clean_source()
+
     def test_bootstrap_preserves_binary_source_and_product_branches(self):
         self.assertEqual(self.invoke()[0], 'initialized upstream')
         self.assert_clean_source()

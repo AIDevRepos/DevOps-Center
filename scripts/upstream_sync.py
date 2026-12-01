@@ -167,6 +167,8 @@ def sync_patch(workdir, row, dry_run):
     run(dest, 'config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com')
     run(dest, 'commit', '--quiet', '-m', 'chore: sync upstream source (exclude workflows)')
     run(dest, 'push', '--quiet', 'origin', 'HEAD:refs/heads/main')
+    if remote_branch_sha(dest, 'origin', 'refs/heads/main') != output(dest, 'rev-parse', 'HEAD'):
+        raise SyncError('REMOTE_VERIFICATION_FAILED')
     return 'updated main', upstream_sha[:12]
 
 
@@ -181,6 +183,46 @@ def remote_branch_sha(cwd, remote, ref):
     if len(fields) != 2 or fields[1] != ref or not re.fullmatch(r'[0-9a-f]{40}', fields[0]):
         raise SyncError('Unexpected remote tracking branch response')
     return fields[0]
+
+
+def dispatch_tracking_ready(cwd, row, tracking_sha, source_sha, dry_run):
+    """Only a verified tracking result may hand off to its configured owner."""
+    if dry_run or not row.get('afterSyncEvent'):
+        return False
+    if row['mode'] != 'sanitized-track':
+        raise SyncError('INVALID_HANDOFF')
+    try:
+        owner_sha = remote_branch_sha(cwd, repository_url(row['repository']), 'refs/heads/main')
+        workflow_sha = output(Path(__file__).resolve().parents[1], 'rev-parse', 'HEAD')
+        if any(not re.fullmatch(r'[0-9a-f]{40}', str(value or ''))
+               for value in (tracking_sha, source_sha, owner_sha, workflow_sha)):
+            raise SyncError('HANDOFF_METADATA_FAILED')
+        token = os.environ.get('GH_SYNC_TOKEN')
+        if not token:
+            raise SyncError('HANDOFF_METADATA_FAILED')
+        payload = {'event_type': row['afterSyncEvent'], 'client_payload': {
+            'schema': 1, 'tracking_branch': row['targetBranch'],
+            'tracking_sha': tracking_sha, 'source_repository': row['upstream'],
+            'source_sha': source_sha, 'owner_sha': owner_sha,
+            'sync_workflow_sha': workflow_sha,
+            'run': {'repository': os.environ.get('GITHUB_REPOSITORY', ''),
+                    'id': os.environ.get('GITHUB_RUN_ID', ''),
+                    'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', '')}}}
+        request = urllib.request.Request(
+            'https://api.github.com/repos/{}/dispatches'.format(row['repository']),
+            data=json.dumps(payload, ensure_ascii=True).encode('utf-8'), method='POST',
+            headers={'Authorization': 'Bearer ' + token,
+                     'Accept': 'application/vnd.github+json',
+                     'Content-Type': 'application/json',
+                     'X-GitHub-Api-Version': '2022-11-28'})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if response.status != 204:
+                raise SyncError('HANDOFF_DISPATCH_FAILED')
+    except Exception:
+        # The tracking branch has already been verified. Preserve it; retry the
+        # existing sync entry later to re-dispatch on the no-change path.
+        raise SyncError('TRACKING_VERIFIED_HANDOFF_FAILED') from None
+    return True
 
 
 def sync_track(workdir, row, dry_run):
@@ -226,6 +268,7 @@ def sync_track(workdir, row, dry_run):
     if output(dest, 'rev-parse', 'refs/remotes/sanitized/source') != sanitized_sha:
         raise SyncError('Fetched sanitized SHA does not match the validated source')
     if old_sha == sanitized_sha:
+        dispatch_tracking_ready(dest, row, sanitized_sha, original_sha, dry_run)
         return 'no change', original_sha[:12]
     if old_sha and run(dest, 'merge-base', '--is-ancestor', old_sha, sanitized_sha,
            allow_failure=True).returncode:
@@ -237,6 +280,7 @@ def sync_track(workdir, row, dry_run):
         '{}:{}'.format(sanitized_sha, target_ref))
     if remote_branch_sha(dest, 'origin', target_ref) != sanitized_sha:
         raise SyncError('Remote tracking branch SHA does not match the pushed source')
+    dispatch_tracking_ready(dest, row, sanitized_sha, original_sha, dry_run)
     return ('updated ' if old_sha else 'initialized ') + target, original_sha[:12]
 
 
@@ -295,8 +339,6 @@ def main():
             workspace.mkdir()
             os.environ['SYNC_TARGET_URL'] = repository_url(row['repository'])
             try:
-                if args.apply and row.get('afterSyncEvent'):
-                    raise SyncError('HANDOFF_CUTOVER_PENDING')
                 mode = row['mode']
                 if mode == 'source-patch':
                     result, _ = sync_patch(workspace, row, not args.apply)
@@ -321,7 +363,7 @@ def main():
                     elif message in ('REMOTE_BRANCH_READ_FAILED', 'REVIEW_REQUIRED_BASELINE',
                                      'TARGET_MOVED', 'SOURCE_MOVED', 'NON_FAST_FORWARD',
                                      'WORKFLOW_HISTORY_REQUIRES_REVIEW', 'REMOTE_VERIFICATION_FAILED',
-                                     'HANDOFF_CUTOVER_PENDING'):
+                                     'TRACKING_VERIFIED_HANDOFF_FAILED'):
                         code = message
                     elif message.startswith('Source conflict'):
                         code = 'SOURCE_CONFLICT'
