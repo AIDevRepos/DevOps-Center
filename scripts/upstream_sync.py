@@ -310,10 +310,26 @@ def main():
                     result, _ = sync_fast_forward(workspace, row, not args.apply)
                 print('slot={} status={}'.format(i, 'NO_CHANGE' if result == 'no change' else
                       ('UPDATED' if args.apply else 'PREPARED')), flush=True)
-            except Exception:
+            except Exception as exc:
                 failures += 1
-                # Detailed Git error text and private names must stay private.
-                print('slot={} status=FAILED'.format(i), flush=True)
+                # Fixed allowlisted categories only; never emit arbitrary exception text.
+                code = 'SYNC_FAILED'
+                if isinstance(exc, SyncError):
+                    message = str(exc)
+                    if re.fullmatch(r'GIT_(?:CLONE|FETCH|INIT|CONFIG|REV_PARSE|FILTER_BRANCH|DIFF|APPLY|CAT_FILE|READ_TREE|RM|PUSH|COMMIT|ADD|CHECKOUT|LOG|LS_TREE|LS_FILES|MERGE_BASE|REMOTE)_FAILED', message):
+                        code = message
+                    elif message in ('REMOTE_BRANCH_READ_FAILED', 'REVIEW_REQUIRED_BASELINE',
+                                     'TARGET_MOVED', 'SOURCE_MOVED', 'NON_FAST_FORWARD',
+                                     'WORKFLOW_HISTORY_REQUIRES_REVIEW', 'REMOTE_VERIFICATION_FAILED',
+                                     'HANDOFF_CUTOVER_PENDING'):
+                        code = message
+                    elif message.startswith('Source conflict'):
+                        code = 'SOURCE_CONFLICT'
+                    elif 'diverged' in message or 'rewrite' in message:
+                        code = 'HISTORY_REVIEW'
+                    elif 'baseline' in message or 'snapshot state' in message:
+                        code = 'BASELINE_REVIEW'
+                print('slot={} status=FAILED code={}'.format(i, code), flush=True)
             finally:
                 os.environ.pop('SYNC_TARGET_URL', None)
     print('SYNC_RESULT rows={} failures={} dry_run={}'.format(len(rows), failures, not args.apply))

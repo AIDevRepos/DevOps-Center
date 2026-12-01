@@ -1,6 +1,9 @@
 name: Runner control qualification
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/runner-control.yml', 'scripts/Invoke-RunnerControl.ps1']
   workflow_dispatch:
     inputs:
       mode:
@@ -31,5 +34,5 @@ jobs:
           GH_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           ROUTE_CONFIG_JSON: ${{ secrets.ROUTE_CONFIG_JSON }}
           ROUTE_CONTROL_ACTIVE: ${{ vars.ROUTE_CONTROL_ACTIVE }}
-          ROUTE_MODE: ${{ inputs.mode }}
+          ROUTE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'observe' }}
         run: ./scripts/Invoke-RunnerControl.ps1 -Mode $env:ROUTE_MODE

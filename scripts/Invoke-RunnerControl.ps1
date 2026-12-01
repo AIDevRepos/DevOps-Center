@@ -13,7 +13,22 @@ try {
     if ($report.noAutomaticWrites -ne $true) { throw 'Invalid observer output.' }
     if ($report.recommendation -notin @('VM_ADVISED','LOW_HEADROOM_VM_OFFLINE','GITHUB_HOSTED_ESTIMATED','REVIEW_REQUIRED')) { throw 'Unknown recommendation.' }
     Write-Host "ROUTE_RECOMMENDATION=$($report.recommendation)"
-    if ($Mode -eq 'observe') { exit 0 }
+    if ($Mode -eq 'observe') {
+        if ($report.billing.status -ne 'READ_OK') { Write-Host 'BILLING_OBSERVATION=UNVERIFIED'; exit 1 }
+        if ($report.vm.status -notin @('ONLINE_IDLE','ONLINE_BUSY','OFFLINE')) { Write-Host 'VM_OBSERVATION=UNVERIFIED'; exit 1 }
+        $path = "orgs/$($env:GITHUB_REPOSITORY_OWNER)/actions/variables/CI_ROUTER_BOOTSTRAP"
+        $raw = & gh api $path 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $raw) { throw 'Route variable unavailable.' }
+        $current = $raw | Out-String | ConvertFrom-Json
+        if ($current.visibility -notin @('private','selected','all')) { throw 'Unknown route visibility.' }
+        Write-Host 'BILLING_OBSERVATION=VERIFIED'
+        Write-Host 'VM_OBSERVATION=VERIFIED'
+        Write-Host 'ROUTE_VARIABLE_READ=VERIFIED'
+        if ($current.visibility -eq 'all') { Write-Host 'ROUTE_SCOPE=ALL' }
+        else { Write-Host 'ROUTE_SCOPE=RESTRICTED' }
+        Write-Host 'ROUTE_WRITE=NOT_TESTED'
+        exit 0
+    }
     # A public controller never allocates a private VM. This setting is consumed
     # by private workflows before GitHub assigns their runner.
     if ($env:ROUTE_CONTROL_ACTIVE -ne 'true') { throw 'Cutover not activated.' }

@@ -34,6 +34,8 @@ Route observer example (fictional runner):
 
 Use the actual approved allowance or omit it to let the existing observer infer only known plan allowances. Billing summary is an estimate, not proof of hosted allocation. Read-only observe is the default. Apply modes update only the existing privately scoped CI_ROUTER_BOOTSTRAP variable, read it back, and do not change billing budgets. Explicit restore is not yet a replacement for the existing monthly state and watchdog.
 
+Pushes changing the sync workflow or its engine run a real upstream dry run; pushes changing runner control run a read-only observation. These qualification runs do not write private branches or route variables, regardless of activation variables. Public logs contain only coarse results.
+
 ## Cutover sequence
 
 1. Verify offline qualification and authenticate read-only/dry-run against a single registered private target.
