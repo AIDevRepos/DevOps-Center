@@ -1,0 +1,56 @@
+name: Upstream sync qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      cohort:
+        description: Frequency group
+        type: choice
+        options: [all, weekly, monthly]
+        default: all
+      slot:
+        description: Private configuration row number (0 = selected group)
+        type: number
+        default: 0
+      apply:
+        description: Write target branches (only after cutover)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: upstream-sync-controller
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Local Git regressions
+        run: python3 -m unittest discover -s tests -v
+      - name: Scoped installation token
+        id: auth
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: write
+      - name: Synchronize configured targets
+        env:
+          GH_SYNC_TOKEN: ${{ steps.auth.outputs.token }}
+          UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
+          SYNC_COHORT: ${{ inputs.cohort }}
+          SYNC_SLOT: ${{ inputs.slot }}
+          SYNC_APPLY: ${{ inputs.apply && vars.UPSTREAM_SYNC_ACTIVE == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--cohort "$SYNC_COHORT" --slot "$SYNC_SLOT")
+          if [[ "$SYNC_APPLY" == 'true' ]]; then args+=(--apply); fi
+          python3 scripts/upstream_sync.py "${args[@]}"

@@ -1,0 +1,48 @@
+name: Private caller runner router
+
+on:
+  workflow_call:
+    inputs:
+      bootstrap_mode:
+        description: Explicit VM qualification override
+        type: string
+        required: false
+        default: ''
+    secrets:
+      router_token:
+        required: false
+    outputs:
+      mode:
+        value: ${{ jobs.route.outputs.mode }}
+      runner_json:
+        value: ${{ jobs.route.outputs.runner_json }}
+      taipei_date:
+        value: ${{ jobs.route.outputs.taipei_date }}
+      billing_period:
+        value: ${{ jobs.route.outputs.billing_period }}
+
+permissions:
+  contents: read
+jobs:
+  route:
+    # Executed in the private caller, not as a public controller job.
+    if: github.repository_owner == 'AIDevRepos' && github.event.repository.private == true
+    runs-on: ${{ fromJSON((inputs.bootstrap_mode == 'self-hosted' || vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' || (fromJSON(github.run_attempt) > 1 && (github.event_name == 'push' || github.event_name == 'pull_request'))) && '["self-hosted","Windows","X64"]' || '"windows-latest"') }}
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.route.outputs.mode }}
+      runner_json: ${{ steps.route.outputs.runner_json }}
+      taipei_date: ${{ steps.route.outputs.taipei_date }}
+      billing_period: ${{ steps.route.outputs.billing_period }}
+    steps:
+      - id: route
+        shell: pwsh
+        env:
+          MODE: ${{ (inputs.bootstrap_mode == 'self-hosted' || vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' || (fromJSON(github.run_attempt) > 1 && (github.event_name == 'push' || github.event_name == 'pull_request'))) && 'self-hosted' || 'github-hosted' }}
+        run: |
+          $runner = if ($env:MODE -eq 'self-hosted') { '["self-hosted","Windows","X64"]' } else { '"windows-latest"' }
+          $utc = [DateTimeOffset]::UtcNow
+          "mode=$env:MODE" >> $env:GITHUB_OUTPUT
+          "runner_json=$runner" >> $env:GITHUB_OUTPUT
+          "taipei_date=$($utc.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-dd'))" >> $env:GITHUB_OUTPUT
+          "billing_period=$($utc.ToString('yyyy-MM'))" >> $env:GITHUB_OUTPUT

@@ -1,0 +1,42 @@
+name: Runner control qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Observe or explicitly apply one route
+        type: choice
+        options: [observe, apply-vm, apply-hosted]
+        default: observe
+permissions:
+  contents: read
+concurrency:
+  group: organization-runner-control
+  cancel-in-progress: false
+jobs:
+  control:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Capacity observer regression
+        shell: pwsh
+        run: ./scripts/Get-OrgCiCapacity.ps1 -SelfTest
+      - name: Organization route installation token
+        id: auth
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.ROUTE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ROUTE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - name: Evaluate or apply route
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.auth.outputs.token }}
+          ROUTE_CONFIG_JSON: ${{ secrets.ROUTE_CONFIG_JSON }}
+          ROUTE_CONTROL_ACTIVE: ${{ vars.ROUTE_CONTROL_ACTIVE }}
+          ROUTE_MODE: ${{ inputs.mode }}
+        run: ./scripts/Invoke-RunnerControl.ps1 -Mode $env:ROUTE_MODE

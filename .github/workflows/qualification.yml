@@ -1,0 +1,22 @@
+name: Offline qualification
+
+on:
+  push:
+    branches: [main]
+    paths: ['scripts/**', 'tests/**', '.github/workflows/qualification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Git regression suite
+        run: python3 -m unittest discover -s tests -v
+      - name: Capacity observer self-test
+        shell: pwsh
+        run: ./scripts/Get-OrgCiCapacity.ps1 -SelfTest
