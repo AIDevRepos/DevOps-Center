@@ -1,6 +1,8 @@
-name: Runner control qualification
+name: Organization runner control
 
 on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
   push:
     branches: [main]
     paths: ['.github/workflows/runner-control.yml', 'scripts/Invoke-RunnerControl.ps1', 'scripts/Get-OrgCiCapacity.ps1']
@@ -33,5 +35,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           ROUTE_CONFIG_JSON: ${{ secrets.ROUTE_CONFIG_JSON }}
-          ROUTE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'verify-write' }}
+          ROUTE_MODE: ${{ github.event_name == 'schedule' && 'automatic' || (github.event_name == 'workflow_dispatch' && inputs.mode) || 'verify-write' }}
         run: ./scripts/Invoke-RunnerControl.ps1 -Mode $env:ROUTE_MODE
