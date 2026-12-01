@@ -5,9 +5,6 @@ on:
   schedule:
     - cron: '17 3 * * 0'
     - cron: '17 1 1 * *'
-  push:
-    branches: [main]
-    paths: ['.github/workflows/upstream-sync.yml']
   workflow_dispatch:
     inputs:
       cohort:
@@ -51,7 +48,7 @@ jobs:
           SYNC_COHORT: ${{ github.event_name == 'schedule' && (github.event.schedule == '17 1 1 * *' && 'monthly' || 'weekly') || inputs.cohort || 'all' }}
           SYNC_SLOT: ${{ inputs.slot || '0' }}
           SYNC_KEY: ${{ inputs.key || '' }}
-          SYNC_APPLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) || (github.event_name == 'push' && github.event.head_commit.message == 'Activate independent production upstream schedules and first full sync') }}
+          SYNC_APPLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) }}
         shell: bash
         run: |
           set -euo pipefail
