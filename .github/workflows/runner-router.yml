@@ -25,8 +25,9 @@ permissions:
   contents: read
 jobs:
   route:
+    name: Resolve organization CI runner mode
     # Executed in the private caller, not as a public controller job.
-    if: github.repository_owner == 'AIDevRepos' && github.event.repository.private == true
+    if: github.repository_owner == 'AIDevRepos' && github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ fromJSON((inputs.bootstrap_mode == 'self-hosted' || vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' || (fromJSON(github.run_attempt) > 1 && (github.event_name == 'push' || github.event_name == 'pull_request'))) && '["self-hosted","Windows","X64"]' || '"windows-latest"') }}
     timeout-minutes: 5
     outputs:
