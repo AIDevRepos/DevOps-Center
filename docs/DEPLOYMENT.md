@@ -8,15 +8,12 @@ All independently triggered controller workflows use standard GitHub-hosted Linu
 
 ## Private configuration and authentication
 
-Create scoped organization-owned GitHub Apps, install only with the required permissions and selected repositories. A separate sync App has repository Contents: write (Metadata: read). The route App has organization Administration: read, Self-hosted runners: read and Variables: write; avoid unrelated repository permissions. App installation token is short-lived. Store client IDs as repository Actions variables and private keys as repository Actions secrets. Do not place credentials or private configuration in source, dispatch inputs or logs.
+The existing organization fine-grained PAT is reused as the Actions secret `CI_ROUTER_TOKEN`. It must be available to this public repository, and its resource owner and approved repositories must cover the intended private targets. Keep existing private callers authorized during migration. The current shared PAT has broad repository access; restrict write access to the public controller, protect its default branch and never attach the credential to fork PRs. Do not log credentials or private configuration. The read-only authorization probe checks real API/Git access without exposing repository names, IDs, usage, runner identities or SHA values. Successful read tests do not prove write authorization.
 
 | Type | Name | Purpose |
 |---|---|---|
-| variable | SYNC_APP_CLIENT_ID | Sync GitHub App client ID |
-| secret | SYNC_APP_PRIVATE_KEY | Sync GitHub App PEM |
+| organization secret | CI_ROUTER_TOKEN | Existing fine-grained PAT |
 | secret | UPSTREAM_CONFIG_JSON | Private approved sync configuration |
-| variable | ROUTE_APP_CLIENT_ID | Route GitHub App client ID |
-| secret | ROUTE_APP_PRIVATE_KEY | Route GitHub App PEM |
 | secret | ROUTE_CONFIG_JSON | Private observer configuration |
 | variable | UPSTREAM_SYNC_ACTIVE | Set true only after verified writer cutover |
 | variable | ROUTE_CONTROL_ACTIVE | Set true only after routing qualification |
