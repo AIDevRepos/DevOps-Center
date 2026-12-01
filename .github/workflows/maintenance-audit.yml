@@ -1,0 +1,36 @@
+name: 組織維護盤點（唯讀）
+
+on:
+  push:
+    branches: [main]
+    paths: ['scripts/maintenance_audit.py', 'tests/test_maintenance_audit.py', '.github/workflows/maintenance-audit.yml']
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 盤點分支、Actions 執行紀錄或兩者
+        type: choice
+        options: [all, branches, runs]
+        default: all
+
+permissions:
+  contents: read
+concurrency:
+  group: organization-maintenance-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: 離線分類測試
+        run: python3 -m unittest discover -s tests -p test_maintenance_audit.py -v
+      - name: 真實組織唯讀盤點
+        env:
+          GH_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
+          UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
+          AUDIT_SCOPE: ${{ inputs.scope || 'all' }}
+        run: python3 scripts/maintenance_audit.py --scope "$AUDIT_SCOPE"

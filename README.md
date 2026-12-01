@@ -1,19 +1,23 @@
 # DevOps-Center
 
-Organization-level DevOps automation and control plane.
+AIDevRepos 組織級 DevOps 自動化與控制中心。
 
-## Responsibilities
+## 職責
 
-- Upstream source synchronization (including external Git providers).
-- Private CI runner routing and capacity observation.
-- Future organization automation, as separately adopted.
+- 上游來源同步（包含外部 Git 服務）。
+- 私有 CI Runner 路由、額度觀察及配置失敗復原。
+- 新專案 CI 導入。
+- 組織維護盤點（Branch-Cleaner）：分支及 Actions 執行紀錄分類，僅唯讀，尚未接管刪除。
 
-All controller jobs run independently on standard GitHub-hosted runners in this public repository. Internal self-hosted runners remain available only to their existing private repositories. Private CI keeps ownership of compilation, tests and releases.
+中央控制工作獨立於本公開 Repo 的標準 GitHub-hosted Runner 執行。內部 VM 只供原有私有 Repo 使用；各專案仍自行負責編譯、測試與發布。共用 Workflow 被私有 Repo 呼叫時，仍屬私有 Repo 的執行與計費範圍。
 
-## Rollout
+## 維運原則
 
-This repository owns the independent upstream schedules, runner capacity control, common watchdog implementation and CI onboarding. Private caller workflows continue to own product compilation and tests. The previous scheduled writers have been replaced with compatibility requests. Never enable two scheduled writers for one target branch.
+本中心負責獨立上游排程、Runner 額度控制、共用 Watchdog 實作與 CI 導入。舊定期寫入入口已改為相容轉送，禁止同一目標分支同時存在兩套定期寫入者。
 
-Private repository names, upstream mappings, internal runner identities, credentials and detailed private logs must not be committed or emitted into public workflow logs or artifacts. Use scoped credentials and a private configuration source. Do not run source or credential-bearing workflows on pull requests from forks. No paid-overage or billing setting changes.
+私有 Repo 名稱、上游對照、內部 Runner 身分、憑證及詳細私有日誌不得提交到公開 Repo 或輸出至公開 Actions 日誌及 Artifact。使用限定授權的憑證與非公開設定來源；不得在外部 fork PR 中執行帶憑證或私有來源的工作。不自動購買額度或變更計費設定。
 
-See [deployment notes](docs/DEPLOYMENT.md) for the initial workflow contracts and remaining activation steps.
+本中心的說明文件與維運規範以繁體中文撰寫；程式識別字、API 欄位及必要技術名稱保留原名。
+
+- [部署及維運說明](docs/DEPLOYMENT.md)
+- [組織維護與清理規則](docs/MAINTENANCE.md)

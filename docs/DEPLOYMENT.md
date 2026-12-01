@@ -1,59 +1,62 @@
-# Deployment and operation
+# 部署及維運說明
 
-Status: independent public controller active. Product code and its CI remain project-owned and private.
+現況：獨立公開控制中心已正式啟用。產品程式及其 CI 仍由各專案自行維護。
 
-## Controller responsibilities
+## 控制中心職責
 
-| Workflow | Trigger | Execution |
+| Workflow | 觸發方式（台灣時間） | 執行環境 |
 |---|---|---|
-| upstream-sync | Sunday 03:17 UTC; monthly day 1 01:17 UTC; manual | Public standard Linux |
-| runner-control | Every 15 minutes (minutes 7/22/37/52); manual | Public standard Linux |
-| org-ci-onboarding | Daily 02:37 UTC; manual; push dry run | Public standard Linux |
-| qualification | Main pushes to scripts/tests/qualification; manual | Public standard Linux, offline fixtures |
-| runner-router | Reusable workflow, private caller only | Private caller selected Windows runner |
-| org-runner-watchdog | Reusable workflow, private caller only | Existing private VM recovery jobs |
-| request-upstream-sync | Reusable workflow, private caller only | Submit a request to the independently triggered public controller |
+| upstream-sync | 每週日 11:17、每月 1 日 09:17、手動 | 公開標準 Linux Runner |
+| runner-control | 每小時第 7、22、37、52 分鐘；手動 | 公開標準 Linux Runner |
+| org-ci-onboarding | 每日 10:37、手動、程式變更時 dry run | 公開標準 Linux Runner |
+| qualification | scripts/tests/qualification 的 main push、手動 | 公開標準 Linux Runner，離線測試 |
+| runner-router | 僅私有呼叫端使用的共用 Workflow | 私有呼叫端選定的 Windows Runner |
+| org-runner-watchdog | 僅私有呼叫端使用的共用 Workflow | 原有私有 VM 復原工作 |
+| request-upstream-sync | 僅私有呼叫端使用的共用 Workflow | 轉送請求至獨立公開控制中心 |
+| maintenance-audit | 手動、盤點程式變更時驗證 | 公開標準 Linux Runner，僅唯讀 |
 
-No public repository is granted access to an internal VM. Reusable runner and watchdog jobs run in their private callers. They are not a way to make private builds free. The controller independently handles capacity even if private hosted jobs cannot allocate. Detailed private billing and source-reuse advisory remain private.
+公開 Repo 不取得內部 VM 使用權。共用 Router 及 Watchdog 在私有呼叫端執行，不會讓私有編譯因此免費。即使私有 Hosted 工作無法配置 Runner，中央控制器仍能獨立觀察額度。詳細計費與來源重用建議仍保留於私有 Repo。
 
-## Private configuration and credentials
+## 非公開設定與憑證
 
-The existing organization fine-grained PAT is provided through `CI_ROUTER_TOKEN`. It is broad in scope; restrict write access to the controller's default branch and never run credential-bearing workflows on untrusted PRs. Keep registry and internal identities outside the public repository. No credential, private filename, private commit ID or private repository name belongs in public logs or artifacts.
+沿用現有組織級 fine-grained PAT，透過 `CI_ROUTER_TOKEN` 使用。此憑證具廣泛權限，應限制控制中心預設分支寫入者，禁止不受信任 PR 執行帶憑證工作。私有清單及內部身分不提交公開 Repo；公開日誌或 Artifact 不得包含憑證、私有檔名、私有 Commit ID 或 Repo 名稱。
 
-| Secret | Purpose |
+| Secret | 用途 |
 |---|---|
-| CI_ROUTER_TOKEN | Existing organization PAT |
-| UPSTREAM_CONFIG_JSON | Approved active registry, modes, frequency and paused records |
-| ROUTE_CONFIG_JSON | Private runner identity and conservative capacity threshold |
+| CI_ROUTER_TOKEN | 現有組織 PAT |
+| UPSTREAM_CONFIG_JSON | 核准的同步清單、模式、頻率及暫停項目 |
+| ROUTE_CONFIG_JSON | 私有 Runner 身分及保守額度門檻 |
 
-Registry format (fictional example):
+同步清單格式（虛構範例）：
 
 ```json
 {"schema":1,"owner":"example-org","repositories":[{"repository":"example-org/private-project","upstream":"example-source/project","provider":"gitee","upstreamBranch":"main","targetBranch":"upstream","mode":"fast-forward-track","frequency":"monthly"}]}
 ```
 
-Existing source-patch, sanitized-track and snapshot-track semantics remain supported. The paused source-mirror is not automatically enabled. Fast-forward mode compares remote SHAs first, refuses divergent history and incoming workflow history, and verifies the target. Source-patch is permitted only for a configured main target. Other modes do not merge product branches. A configured downstream event is sent only after a verified sanitized-tracking result and never on dry run; a handoff failure does not roll back verified source. The event consumer owns product integration and tests.
+保留 `source-patch`、`sanitized-track`、`snapshot-track` 三種既有模式；暫停中的 `source-mirror` 不自動啟用。`fast-forward-track` 先比較遠端 SHA，拒絕分歧歷史及來源 Workflow 歷史，並讀回目標驗證。只有核准的 main 目標可採 source-patch；其他模式不合併產品分支。已設定下游事件的專案，僅在確認 sanitized-track 結果後發送，dry run 不發送；交接失敗不回滾已驗證來源，產品整合及測試由接收端負責。
 
-Manual sync supports all/weekly/monthly or one private registry slot; the key selector is an opaque hash used by private forwarding callers. The default manual run is a real sync; uncheck apply for dry run. Dispatch acceptance is not completion. Ordinary pushes no longer trigger the one-time production sync. All scheduled and manual writes use the same concurrency group.
+手動同步可選 all／weekly／monthly 或指定非公開清單序號；私有轉送端使用不直接顯示名稱的 hash 選擇器。手動預設為正式同步，取消 apply 即 dry run。接受 dispatch 不等於工作已完成。一般 push 不再觸發一次性正式同步。定期與手動寫入使用同一 concurrency group。
 
-Runner config (fictional example):
+Runner 設定（虛構範例）：
 
 ```json
 {"runnerName":"example-runner","safetyReserveUsd":1,"expectedWindowsMinutes":30}
 ```
 
-The controller reads current UTC-month billing data and VM status. It sets the existing privately scoped `CI_ROUTER_BOOTSTRAP` to self-hosted when low estimated headroom and online VM justify it, or github-hosted when estimated headroom is sufficient. Unknown capacity preserves the route. No budget, payment or runner-group settings are changed. This is conservative estimation, not an authoritative balance or guarantee of hosted allocation. At the next UTC month, the same policy uses the new month's data. The private caller uses the variable in runs-on before runner allocation. A private push/PR rerun (attempt > 1) selects VM, independently of the normal organization route.
+控制器讀取 UTC 當月計費及 VM 狀態。若估算額度偏低且 VM 在線，將既有私有範圍 `CI_ROUTER_BOOTSTRAP` 設為 self-hosted；估算足夠時設為 github-hosted。未知狀態保持原路由，不改預算、付款或 Runner Group。此為保守試算，不是 GitHub 核定餘額或必然可配置 Hosted 的保證；UTC 新月份使用新月份資料判斷。私有呼叫端在 runs-on 配置前使用該變數。私有 push／PR 完整重跑（attempt > 1）直接選 VM，不依正常組織路由。
 
-The watchdog retains separate completed-preallocation-failure and >=30-minute queued-stall guards, current-source checks, one retry and cancellation confirmation. No real product/test failure is treated as a platform allocation failure. Private queued recovery is not proof of exhausted quota. New onboarding preserves review-only PR proposals; no automatic merge. Public onboarding logs expose only aggregate results.
+Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列；保留來源新鮮度檢查、單次重試及取消確認，不將真正產品／測試失敗視為配置失敗。排隊不是額度耗盡證據。CI 導入維持建立待審 PR，不自動合併；公開日誌只輸出彙總。實際額度耗盡造成的長時間佇列尚無此次遷移的實例驗證。
 
-## Qualification and cutover evidence
+組織清理目前只登錄唯讀盤點；詳細分類及待決清理政策見[組織維護與清理規則](MAINTENANCE.md)。
 
-- PAT read checks and unchanged-value organization variable PATCH/readback passed.
-- 19 Git regressions, capacity observer, watchdog classification/mock lifecycle and onboarding self-tests passed.
-- Actual upstream dry run: seven configured targets, zero failures.
-- Actual first production synchronization: [run 46693336398](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46693336398), seven targets, three updated, four unchanged, zero failures, dry_run=False. Downstream dispatch accepted; downstream product completion is independently verified by its owner.
-- Actual automatic route update: [run 46694448060](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46694448060), hosted selected and readback verified.
-- Actual private hosted template smoke passed. Explicit VM qualification was queued at the cutover checkpoint; do not infer VM execution success from label selection.
-- Onboarding real read-only audit: [run 46694176710](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46694176710), 22 repositories, 19 eligible, zero errors.
+## 正式接管及驗證收據
 
-Former scheduled upstream/onboarding writers were replaced by forwarding entries. Private default-branch runner/watchdog consumers were repointed, with legacy reusable forwarding compatibility for historical branch callers. The former product's CI keeps its own build, packaging and GUI tests. Detailed billing and source-reuse advisory remain private; no public transfer of private source. Subsequent normal private CI and the real VM qualification still provide per-environment evidence.
+- PAT 讀取、組織變數原值 PATCH 及讀回通過。
+- 19 項 Git 回歸、額度觀察、Watchdog 分類及模擬生命週期、Onboarding 自我測試通過。
+- 上游真實 dry run：7 個目標，0 失敗。
+- [首次正式同步 46693336398](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46693336398)：7 個目標，3 更新、4 無變更、0 失敗，dry_run=False；下游事件已接受，接收端產品整合 Run 亦已成功。
+- [實際自動路由 46694448060](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46694448060)：成功設定 github-hosted，讀回驗證。
+- 私有範本 Hosted smoke 及明確 VM 路由、VM 實際執行均通過；私有 Run 明細不列於公開文件。
+- [Onboarding 唯讀稽核 46694176710](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46694176710)：22 個 Repo，19 個符合掃描條件，0 錯誤。尚不以此唯讀結果宣稱建立 PR 已驗證。
+
+舊上游及 Onboarding 定期寫入已改成轉送入口；既有私有預設分支的 Router／Watchdog 呼叫已改指新中心，歷史分支仍有相容轉送。原產品 CI 保留自己的建置、封裝及 GUI 測試。詳細計費及來源重用建議維持私有，不把私有程式移至公開 Repo。個別產品未因更換呼叫入口而全部重新建置。
