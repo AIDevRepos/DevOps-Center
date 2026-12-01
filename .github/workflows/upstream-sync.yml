@@ -3,7 +3,7 @@ name: Upstream sync qualification
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-sync.yml', 'scripts/upstream_sync.py', 'scripts/snapshot_sync.py']
+    paths: ['.github/workflows/upstream-sync.yml']
   workflow_dispatch:
     inputs:
       cohort:
@@ -15,6 +15,10 @@ on:
         description: Private configuration row number (0 = selected group)
         type: number
         default: 0
+      key:
+        description: Opaque exact repository selection (for private caller forwarding)
+        type: string
+        default: ''
       apply:
         description: Write target branches (only after cutover)
         type: boolean
@@ -42,10 +46,11 @@ jobs:
           UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
           SYNC_COHORT: ${{ inputs.cohort || 'all' }}
           SYNC_SLOT: ${{ inputs.slot || '0' }}
+          SYNC_KEY: ${{ inputs.key || '' }}
           SYNC_APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply && vars.UPSTREAM_SYNC_ACTIVE == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
-          args=(--cohort "$SYNC_COHORT" --slot "$SYNC_SLOT")
+          args=(--cohort "$SYNC_COHORT" --slot "$SYNC_SLOT" --key "$SYNC_KEY")
           if [[ "$SYNC_APPLY" == 'true' ]]; then args+=(--apply); fi
           python3 scripts/upstream_sync.py "${args[@]}"

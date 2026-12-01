@@ -1,0 +1,37 @@
+name: Forward upstream sync request
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      router_token:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  forward:
+    name: Dispatch independent controller
+    if: github.repository_owner == 'AIDevRepos' && github.event.repository.private == true && github.event_name == 'workflow_dispatch'
+    runs-on: ${{ fromJSON(vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' && '["self-hosted","Windows","X64"]' || '"windows-latest"') }}
+    timeout-minutes: 3
+    steps:
+      - name: Request controller sync
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.router_token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bytes = [Text.Encoding]::UTF8.GetBytes($env:GITHUB_REPOSITORY)
+          $sha = [Security.Cryptography.SHA256]::Create()
+          try { $key = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+          $apply = if ($env:DRY_RUN -eq 'true') { 'false' } else { 'true' }
+          & gh workflow run upstream-sync.yml --repo AIDevRepos/DevOps-Center --ref main -f "key=$key" -f "apply=$apply"
+          if ($LASTEXITCODE -ne 0) { throw 'Controller dispatch failed.' }
+          Write-Host 'Request accepted; check the independent controller run for completion.'

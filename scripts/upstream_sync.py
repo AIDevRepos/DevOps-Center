@@ -2,6 +2,7 @@
 """Private-configured source synchronization on an independent public controller."""
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -320,6 +321,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cohort', choices=('all', 'weekly', 'monthly'), default='all')
     parser.add_argument('--slot', type=int, default=0, help='1-based private configuration row; 0 selects cohort')
+    parser.add_argument('--key', default='', help='SHA256 of exact registered repository name')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if not os.environ.get('GH_SYNC_TOKEN') or not os.environ.get('UPSTREAM_CONFIG_JSON'):
@@ -327,8 +329,11 @@ def main():
     owner = os.environ.get('GITHUB_REPOSITORY_OWNER', '')
     config = json.loads(os.environ['UPSTREAM_CONFIG_JSON'])
     validate(config, owner)
+    if args.key and (args.slot or not re.fullmatch(r'[0-9a-f]{64}', args.key)):
+        raise SyncError('INVALID_TARGET_KEY')
     rows = [(i, row) for i, row in enumerate(config['repositories'], 1)
-            if (i == args.slot if args.slot else
+            if (hashlib.sha256(row['repository'].encode()).hexdigest() == args.key if args.key else
+                i == args.slot if args.slot else
                 args.cohort == 'all' or row.get('frequency', 'weekly') == args.cohort)]
     if not rows:
         raise SyncError('NO_SELECTED_ROWS')
