@@ -35,5 +35,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           ROUTE_CONFIG_JSON: ${{ secrets.ROUTE_CONFIG_JSON }}
-          ROUTE_MODE: ${{ github.event_name == 'schedule' && 'automatic' || (github.event_name == 'workflow_dispatch' && inputs.mode) || 'verify-write' }}
+          ROUTE_MODE: ${{ (github.event_name == 'schedule' || (github.event_name == 'push' && github.event.head_commit.message == 'Execute initial automatic runner routing decision')) && 'automatic' || (github.event_name == 'workflow_dispatch' && inputs.mode) || 'verify-write' }}
         run: ./scripts/Invoke-RunnerControl.ps1 -Mode $env:ROUTE_MODE
