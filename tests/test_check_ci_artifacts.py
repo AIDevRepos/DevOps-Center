@@ -12,6 +12,8 @@ class CiArtifactsTests(unittest.TestCase):
     def test_artifact_references_and_release_distinction(self):
         self.assertTrue(references_artifacts('- uses: actions/upload-artifact@v4'))
         self.assertTrue(references_artifacts('- uses: actions/download-artifact@v4'))
+        self.assertTrue(references_artifacts('- uses: actions/upload-pages-artifact@v3'))
+        self.assertTrue(references_artifacts('- uses: actions/deploy-pages@v4'))
         self.assertTrue(references_artifacts('require("@actions/artifact")'))
         self.assertFalse(references_artifacts('# uses: actions/upload-artifact@v4'))
         self.assertFalse(references_artifacts('- uses: softprops/action-gh-release@v3'))

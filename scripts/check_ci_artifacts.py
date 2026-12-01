@@ -6,7 +6,7 @@ import re
 import urllib.parse
 from weekly_cleanup import CleanupApi, repo_name
 
-PATTERN = re.compile(r'(?:actions/(?:upload|download)-artifact(?:@|\b)|@actions/artifact\b)', re.I)
+PATTERN = re.compile(r'(?:actions/(?:(?:upload|download)-artifact|upload-pages-artifact|deploy-pages)(?:@|\b)|@actions/artifact\b)', re.I)
 
 def workflow_file(path):
     return bool(re.fullmatch(r'\.github/workflows/[^/]+\.ya?ml', path, re.I)

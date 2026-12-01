@@ -33,9 +33,9 @@ fork 的跨 Repo PR 關聯不一定完整呈現於本 Repo 的 API，故不自�
 
 ## 所有 CI 不保存 Artifact
 
-所有組織 CI 不上傳 GitHub Actions Artifact，也不以下載 CI Artifact 作為跨 Job 傳遞。編譯／測試輸出留在 Runner 暫存工作區，正式版本使用原有 Repo、Release 資產或正式交付途徑。GitHub Release 資產不是 Actions Artifact，不因此撤除。既有 Artifact 不另行大量刪除，仍依原到期及 Run 保留政策處理。
+所有組織 CI 不上傳 GitHub Actions Artifact，也不以下載 CI Artifact 作為跨 Job 傳遞。編譯／測試輸出留在 Runner 暫存工作區，正式版本使用原有 Repo、Release 資產或正式交付途徑。GitHub Release 資產不是 Actions Artifact，不因此撤除；需要 Artifact 的 Pages 部署不能視為不保存 Artifact 的 CI，未啟用 Pages 的專案保留文件建置驗證而不進行部署。既有 Artifact 不另行大量刪除，仍依原到期及 Run 保留政策處理。
 
-中央提供唯讀稽核目前預設分支的 Workflow 及本地 Action 設定，檢查標準 Artifact 上傳／下載引用；不把舊歷史分支、第三方 Action 的內部行為或動態產生的程式視為已完整驗證。
+中央提供唯讀稽核目前預設分支的 Workflow 及本地 Action 設定，檢查標準 Artifact 上傳／下載及 GitHub Pages Artifact 部署引用；不把舊歷史分支、第三方 Action 的內部行為或動態產生的程式視為已完整驗證。
 
 ## 公開控制中心的資料界線與驗證
 
