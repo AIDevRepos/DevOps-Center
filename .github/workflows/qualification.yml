@@ -20,3 +20,9 @@ jobs:
       - name: Capacity observer self-test
         shell: pwsh
         run: ./scripts/Get-OrgCiCapacity.ps1 -SelfTest
+      - name: Watchdog classification and lifecycle tests
+        shell: pwsh
+        run: ./scripts/Watch-HostedAllocation.ps1 -SelfTest
+      - name: Onboarding safety rules
+        shell: pwsh
+        run: ./scripts/Sync-OrgCiOnboarding.ps1 -SelfTest

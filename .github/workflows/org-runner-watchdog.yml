@@ -1,0 +1,83 @@
+name: Organization CI hosted allocation watchdog
+
+on:
+  workflow_call:
+    inputs:
+      completed_failure_only:
+        description: Retry only an exact, completed hosted allocation failure, never a running workflow.
+        type: boolean
+        required: false
+        default: false
+      queued_stall_only:
+        description: VM-scheduled, minimum-30-minute, guarded unallocated queue recovery.
+        type: boolean
+        required: false
+        default: false
+      queued_dry_run:
+        description: For safe read-only qualification of queued-stall mode; no cancel or rerun.
+        type: boolean
+        required: false
+        default: false
+      target_run_id:
+        description: Exact run ID from workflow_run; empty only for queued-stall mode.
+        type: string
+        required: false
+        default: ''
+      target_workflow_name:
+        description: Allowlisted build/test workflow name.
+        type: string
+        required: true
+    secrets:
+      router_token:
+        required: true
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: aidevrepos-allocation-watchdog-${{ github.repository }}-${{ inputs.target_workflow_name }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    # Unqualified/legacy callers fail closed: no polling or cancellation path.
+    if: ${{ github.repository_owner == 'AIDevRepos' && github.event.repository.private == true && ((inputs.completed_failure_only && !inputs.queued_stall_only) || (inputs.queued_stall_only && !inputs.completed_failure_only)) && (!inputs.queued_dry_run || inputs.queued_stall_only) }}
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 12
+    steps:
+      - name: Checkout canonical central watcher
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: AIDevRepos/DevOps-Center
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Validate PowerShell watchdog syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts/Watch-HostedAllocation.ps1').Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { throw ($errors | Out-String) }
+      - name: Verify allocation failure classification
+        shell: pwsh
+        run: ./scripts/Watch-HostedAllocation.ps1 -SelfTest
+      - name: Recover eligible unallocated hosted runs within this repository
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WATCHDOG_RUNNER_ENV: ${{ runner.environment }}
+          WATCHDOG_RUN_ID: ${{ inputs.target_run_id }}
+          WATCHDOG_QUEUE_ONLY: ${{ inputs.queued_stall_only }}
+          WATCHDOG_DRY_RUN: ${{ inputs.queued_dry_run }}
+          WATCHDOG_WORKFLOW_NAME: ${{ inputs.target_workflow_name }}
+        run: |
+          # Always pass the safe-mode flag; legacy cancellation must never be reached.
+          if ($env:WATCHDOG_QUEUE_ONLY -eq 'true') {
+            $options=@{ QueuedStallOnly=$true; StallMinutes=30; TargetWorkflowName=$env:WATCHDOG_WORKFLOW_NAME }
+            if ($env:WATCHDOG_DRY_RUN -eq 'true') { $options.DryRun=$true }
+            ./scripts/Watch-HostedAllocation.ps1 @options
+          } else {
+            ./scripts/Watch-HostedAllocation.ps1 -CompletedFailureOnly -TargetRunId ([long]$env:WATCHDOG_RUN_ID) -TargetWorkflowName $env:WATCHDOG_WORKFLOW_NAME
+          }

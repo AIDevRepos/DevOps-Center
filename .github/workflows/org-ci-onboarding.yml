@@ -1,0 +1,52 @@
+name: Organization CI onboarding
+
+on:
+  push:
+    branches: [main]
+    paths: ['scripts/Sync-OrgCiOnboarding.ps1', '.github/workflows/org-ci-onboarding.yml']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        required: false
+        default: true
+      recent_days:
+        type: number
+        default: 0
+permissions:
+  contents: read
+concurrency:
+  group: organization-ci-onboarding
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate onboarding safety rules
+        shell: pwsh
+        run: ./scripts/Sync-OrgCiOnboarding.ps1 -SelfTest
+      - name: Audit or propose private onboarding
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
+          APPLY_ONBOARDING: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+          RECENT_DAYS: ${{ inputs.recent_days || 0 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'onboarding-private.log'
+          try {
+            $options = @('-NoProfile','-File','./scripts/Sync-OrgCiOnboarding.ps1','-RecentDays',$env:RECENT_DAYS)
+            if ($env:APPLY_ONBOARDING -eq 'true') { $options += '-Apply' }
+            & pwsh @options *> $log
+            $code = $LASTEXITCODE
+            $summary = Get-Content -LiteralPath $log | Where-Object { $_ -match '^ORG_ONBOARDING_SUMMARY repos=\d+;eligible=\d+;errors=\d+;apply=(True|False)$' }
+            if ($summary) { $summary | Write-Host }
+            if ($code -ne 0) { throw 'Onboarding failed; private details withheld from public log.' }
+          } finally {
+            Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+          }
