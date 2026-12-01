@@ -19,6 +19,9 @@ try {
         $vmStatus = if ($report.vm.status -in $known) { $report.vm.status } else { 'UNKNOWN' }
         Write-Host "BILLING_STATUS=$billingStatus"
         Write-Host "VM_STATUS=$vmStatus"
+        if ($report.billing.schemaCode -in @('BILLING_AMOUNT_MISSING','BILLING_AMOUNT_TYPE','BILLING_AMOUNT_FORMAT','BILLING_AMOUNT_NEGATIVE','BILLING_ITEMS_MISSING','BILLING_MEASUREMENT_ERROR')) {
+            Write-Host "BILLING_SCHEMA_CODE=$($report.billing.schemaCode)"
+        }
         if ($billingStatus -ne 'READ_OK' -or $vmStatus -notin @('ONLINE_IDLE','ONLINE_BUSY','OFFLINE')) { exit 1 }
         $path = "orgs/$($env:GITHUB_REPOSITORY_OWNER)/actions/variables/CI_ROUTER_BOOTSTRAP"
         $raw = & gh api $path 2>$null

@@ -12,16 +12,21 @@ $PSNativeCommandUseErrorActionPreference = $false
 # Diagnostic-only. No GitHub writes, no retries or automation of billing/runner settings.
 function Parse-Money([object]$Value) {
     [decimal]$number = 0
-    if ($null -eq $Value -or -not [decimal]::TryParse(
-        [string]$Value,[Globalization.NumberStyles]::Number,
-        [Globalization.CultureInfo]::InvariantCulture,[ref]$number) -or $number -lt 0) {
-        throw 'Invalid or missing nonnegative billing amount.'
+    if ($null -eq $Value) { throw 'BILLING_AMOUNT_MISSING' }
+    if ($Value -is [bool] -or $Value -is [array] -or $Value -is [System.Collections.IDictionary]) {
+        throw 'BILLING_AMOUNT_TYPE'
     }
+    $text = [Convert]::ToString($Value, [Globalization.CultureInfo]::InvariantCulture)
+    if (-not [decimal]::TryParse($text,[Globalization.NumberStyles]::Float,
+        [Globalization.CultureInfo]::InvariantCulture,[ref]$number)) {
+        throw 'BILLING_AMOUNT_FORMAT'
+    }
+    if ($number -lt 0) { throw 'BILLING_AMOUNT_NEGATIVE' }
     return $number
 }
 function Measure-Billing([object]$Payload,[decimal]$Allowance) {
     if ($null -eq $Payload -or $null -eq $Payload.usageItems) {
-        throw 'Billing usageItems missing.'
+        throw 'BILLING_ITEMS_MISSING'
     }
     [decimal]$gross = 0
     foreach ($item in @($Payload.usageItems)) {
@@ -125,6 +130,9 @@ if ($SelfTest) {
     Assert ($bill.estimate -eq 'POSSIBLE_EXHAUSTION' -and $bill.estimatedLeftUsd -eq 0) 'risk classification'
     $bill = Measure-Billing $sample 0
     Assert ($bill.estimate -eq 'ALLOWANCE_UNKNOWN' -and $null -eq $bill.estimatedLeftUsd) 'missing allowance'
+    Assert ((Parse-Money '1.25e-5') -eq [decimal]0.0000125) 'JSON exponent representation'
+    Assert ((Parse-Money ([double]0.0000125)) -eq [decimal]0.0000125) 'small JSON numeric amount'
+    Assert ((Measure-Billing ([pscustomobject]@{usageItems=@()}) 12).grossUsd -eq 0) 'empty monthly usage'
     $threw = $false
     try { [void](Measure-Billing ([pscustomobject]@{usageItems=@([pscustomobject]@{product='Actions';grossAmount=-1})}) 12) } catch { $threw=$true }
     Assert $threw 'reject negative billing data'
@@ -181,7 +189,13 @@ $billing = [pscustomobject]@{status=$billingRead.status;estimate='UNKNOWN';exact
 $vm = [pscustomobject]@{status=$runnerRead.status;runner=$RunnerName;busy=$null}
 if ($billingRead.status -eq 'READ_OK') {
     try { $billing = Measure-Billing $billingRead.payload $IncludedComputeUsd }
-    catch { $billing = [pscustomobject]@{status='SCHEMA_UNEXPECTED';estimate='UNKNOWN';exactBalanceConfirmed=$false} }
+    catch {
+        $schemaCode = 'BILLING_MEASUREMENT_ERROR'
+        if ($_.Exception.Message -in @('BILLING_AMOUNT_MISSING','BILLING_AMOUNT_TYPE','BILLING_AMOUNT_FORMAT','BILLING_AMOUNT_NEGATIVE','BILLING_ITEMS_MISSING')) {
+            $schemaCode = $_.Exception.Message
+        }
+        $billing = [pscustomobject]@{status='SCHEMA_UNEXPECTED';estimate='UNKNOWN';exactBalanceConfirmed=$false;schemaCode=$schemaCode}
+    }
 }
 if ($runnerRead.status -eq 'READ_OK') {
     try { $vm=Measure-Runner $runnerRead.payload $RunnerName }
