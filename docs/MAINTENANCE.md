@@ -1,32 +1,47 @@
 # 組織維護與清理規則
 
-## Branch-Cleaner 登錄
+## 現行排程（2026-12-02 核准）
 
-原有 Windows 互動式 GitHub Actions and Branch Cleaner（v0.3.1，261024-05）同時處理兩類資源：Actions 執行紀錄及 Git 分支。既有桌面工具保持原樣；DevOps-Center 新增不依賴 Windows Console 的唯讀盤點，沿用原有分類原則，並補上中央同步所需的保留範圍。
+每週日台灣時間 11:17（UTC 03:17）執行原有上游同步；同一 Workflow 在同步成功後接續分支及 Actions 執行紀錄清理。兩者保留期限均為七天（168 小時）。不新增獨立清理排程；每月同步及手動同步不觸發清理。同步失敗則略過本次清理。
 
-執行入口：[組織維護盤點（唯讀）](../.github/workflows/maintenance-audit.yml)。使用現有 `CI_ROUTER_TOKEN` 與 `UPSTREAM_CONFIG_JSON`，可選 `branches`、`runs` 或 `all`。目前只有手動執行及盤點程式變更後的驗證，沒有清理排程，也沒有 DELETE、取消或重新執行的程式路徑。
+使用現有 `CI_ROUTER_TOKEN` 與 `UPSTREAM_CONFIG_JSON`，不另增 PAT、Secret 或計費設定。
 
-## 分支分類
+## 分支清理
+
+沿用原 Windows Branch-Cleaner 的分類原則：
 
 | 分類 | 規則 |
 |---|---|
-| KEEP | GitHub 保護分支、預設分支、已封存／停用 Repo、原保留名稱、upstream／upstream-track、中央核准清單（含暫停項目）的目標分支 |
-| OPEN | 任何開啟中的 PR 將此分支作為同 Repo 來源或目標 |
-| REVIEW | 無完全符合的已合併 PR，分支 SHA 不同，或存在未合併 PR（含已關閉） |
-| ELIGIBLE | 同 Repo、同分支、完全相同 SHA 的已合併 PR，且未命中上述保留條件 |
+| 保留 | 預設分支、GitHub 保護分支、已封存／停用 Repo、原保留名稱、upstream／upstream-track、中央核准清單（含暫停項目）的同步目標 |
+| PR 使用中 | 開啟中的 PR 使用同 Repo 分支作為來源或目標 |
+| 人工審查 | 無符合的已合併 PR、SHA 不同或存在未合併 PR（含已關閉） |
+| 清理候選 | 同 Repo、同分支、完全相同 head SHA 的已合併 PR，且所有相關 PR 均已合併滿七天、未命中保留條件 |
 
-ELIGIBLE 僅表示符合原工具候選條件，不代表已核准刪除。既有工具會在刪除前重新驗證 SHA、Repo 狀態及 PR 關聯；中央版若未來接管實際清理，應保留這些檢查，並處理檢查與刪除之間的競爭條件（例如採 Git ref 的 SHA lease）。需另行確認個別長期維護分支及合併目標的保存需求；不能只靠分支名稱猜測。
+fork 的跨 Repo PR 關聯不一定完整呈現於本 Repo 的 API，故不自動刪除 fork 分支。正在執行 Actions 的分支保留。刪除前重新檢查 Repo、分支、SHA、PR 及 Run；使用精確 Git ref SHA lease，禁止無條件 REST 刪除。Git lease 只原子保護 ref SHA，不能原子鎖定 PR 狀態。刪除後讀回確認。
 
 ## Actions 執行紀錄
 
-原工具可清除所有完成 Run、每個 Repo 只留最新 Run、每個 Repo 只留最近成功 Run，或刪除失敗／取消等 Run。這些操作可能同時刪掉其他 Workflow 的成功證據、日誌及附屬 Artifact，尤其新中心有多種獨立工作。
+以每個 Repo 的 `workflow_id` 分組，而非每個 Repo 只留一筆。清理須同時符合建立及最後更新時間均滿七天、已完成、未命中保留規則。以下保留：
 
-本次盤點以 `workflow_id` 在每個 Repo 內分組，而不是整個 Repo 只留一筆。所有未完成 Run、每個 Workflow 最新 Run 及最近成功 Run 分別列入保留；若該 Workflow 沒有成功紀錄，全部保留供除錯。其餘已完成 Run 只列為 REVIEW，未指定保留天數，不代表允許刪除。
+- 每個 Workflow 最新一次與最近成功一次；沒有成功紀錄的 Workflow 全部保留。
+- 未完成 Run、發布用途 Run、重要驗證紀錄及既有未失效 Artifact 所屬 Run。
+- 已封存／停用 Repo 不清理。
 
-建議日後確認保存週期與重要驗證／發布 Run 的永久或指定期限保留清單；實際刪除前重新查詢 Run 狀態與身分，不以舊快取直接刪除。Actions、Artifact 及分支分開處理，不自動清理有驗證引用的 Run。
+已知重要驗證 Run ID 由私有 Repo 的 `.github/maintenance-keep.json` 管理，使用 schema 1、scope organization、owner、keepRunIds。沿用本機工具既有清單，並補入其最新版驗證收據。中央從組織私有 Repo 查找唯一有效清單；缺漏或不一致時不執行清理。不得將私有 Repo 身分或 Run ID 寫入公開控制中心。
 
-## 公開控制中心的資料界線
+刪除前重新盤點該 Workflow、Artifact 及 Run 的 ID、狀態、結論、SHA、attempt、更新時間，再讀回確認。GitHub Actions API 無條件式原子 DELETE，仍有檢查至刪除之間的競爭窗口。全組織盤點完整成功才開始寫入；寫入失敗即停止後續清理並回報合計，不宣稱未刪除已成功處理的資源。
 
-盤點涵蓋 PAT 可見的組織 Repo，逐頁讀取分支、PR 或 Run；讀取不完整、重複資料或回傳總數不一致時，整體標記失敗，不輸出可能誤導的部分統計。公開日誌只提供分類合計，不列出私有名稱、SHA、PR／Run ID 或憑證。需要逐項明細時，仍使用原有私有／本機互動式工具；不把私有清理報表發布到公開 Repo。
+## 所有 CI 不保存 Artifact
 
-**目前狀態：已登錄並提供唯讀盤點，實際刪除尚未接管。** 不更動原工具、不啟用定期刪除，也不變更現行同步、路由或 CI 導入排程。
+所有組織 CI 不上傳 GitHub Actions Artifact，也不以下載 CI Artifact 作為跨 Job 傳遞。編譯／測試輸出留在 Runner 暫存工作區，正式版本使用原有 Repo、Release 資產或正式交付途徑。GitHub Release 資產不是 Actions Artifact，不因此撤除。既有 Artifact 不另行大量刪除，仍依原到期及 Run 保留政策處理。
+
+中央提供唯讀稽核目前預設分支的 Workflow 及本地 Action 設定，檢查標準 Artifact 上傳／下載引用；不把舊歷史分支、第三方 Action 的內部行為或動態產生的程式視為已完整驗證。
+
+## 公開控制中心的資料界線與驗證
+
+[唯讀盤點](../.github/workflows/maintenance-audit.yml)仍可手動執行，僅分類，不刪除。[清理資格驗證](../.github/workflows/weekly-cleanup-qualification.yml)預設只盤點七天候選及進行離線測試。公開日誌只提供合計，不列出私有名稱、SHA、PR／Run ID、私有報表或憑證。
+
+- [35 項回歸測試](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46713005325)通過。
+- [首次七天規則真實唯讀盤點](https://github.com/AIDevRepos/DevOps-Center/actions/runs/46713005363)：22 個 Repo、30 個重要 Run 保留識別碼、41 個分支候選、0 個 Actions Run 候選，未執行遠端刪除。
+
+自動清理已接入每週同步成功後的 Job，首次實際遠端刪除結果仍須以定期 Run 終態為準。本機手動工具 v0.3.2 維持手動清理，不強制七天期限。

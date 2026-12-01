@@ -3,7 +3,7 @@ name: 每週清理資格驗證（唯讀）
 on:
   push:
     branches: [main]
-    paths: ['scripts/weekly_cleanup.py', 'tests/test_weekly_cleanup.py', '.github/workflows/weekly-cleanup-qualification.yml']
+    paths: ['scripts/weekly_cleanup.py', 'tests/test_weekly_cleanup.py', 'scripts/check_ci_artifacts.py', 'tests/test_check_ci_artifacts.py', '.github/workflows/weekly-cleanup-qualification.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,3 +23,7 @@ jobs:
           GH_SYNC_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
         run: python3 scripts/weekly_cleanup.py
+      - name: 組織 CI Artifact 引用唯讀稽核
+        env:
+          GH_SYNC_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
+        run: python3 scripts/check_ci_artifacts.py

@@ -6,7 +6,7 @@
 
 | Workflow | 觸發方式（台灣時間） | 執行環境 |
 |---|---|---|
-| upstream-sync | 每週日 11:17、每月 1 日 09:17、手動 | 公開標準 Linux Runner |
+| upstream-sync | 每週日 11:17（同步成功後接續清理）、每月 1 日 09:17（僅同步）、手動（僅同步） | 公開標準 Linux Runner |
 | runner-control | 每小時第 7、22、37、52 分鐘；手動 | 公開標準 Linux Runner |
 | org-ci-onboarding | 每日 10:37、手動、程式變更時 dry run | 公開標準 Linux Runner |
 | qualification | scripts/tests/qualification 的 main push、手動 | 公開標準 Linux Runner，離線測試 |
@@ -14,6 +14,7 @@
 | org-runner-watchdog | 僅私有呼叫端使用的共用 Workflow | 原有私有 VM 復原工作 |
 | request-upstream-sync | 僅私有呼叫端使用的共用 Workflow | 轉送請求至獨立公開控制中心 |
 | maintenance-audit | 手動、盤點程式變更時驗證 | 公開標準 Linux Runner，僅唯讀 |
+| weekly-cleanup-qualification | 手動、清理／CI Artifact 稽核程式變更時驗證 | 公開標準 Linux Runner，僅唯讀 |
 
 公開 Repo 不取得內部 VM 使用權。共用 Router 及 Watchdog 在私有呼叫端執行，不會讓私有編譯因此免費。即使私有 Hosted 工作無法配置 Runner，中央控制器仍能獨立觀察額度。詳細計費與來源重用建議仍保留於私有 Repo。
 
@@ -47,7 +48,9 @@ Runner 設定（虛構範例）：
 
 Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列；保留來源新鮮度檢查、單次重試及取消確認，不將真正產品／測試失敗視為配置失敗。排隊不是額度耗盡證據。CI 導入維持建立待審 PR，不自動合併；公開日誌只輸出彙總。實際額度耗盡造成的長時間佇列尚無此次遷移的實例驗證。
 
-組織清理目前只登錄唯讀盤點；詳細分類及待決清理政策見[組織維護與清理規則](MAINTENANCE.md)。
+組織清理依 2026-12-02 核准的每週七天政策，接在每週日同步成功後的同一 Workflow 內執行，不另設排程。每月及手動同步不觸發刪除；同步失敗時本次跳過清理。詳細保留及清理規則見[組織維護與清理規則](MAINTENANCE.md)。
+
+所有 CI 禁止保存 Actions Artifact，包括以 Artifact 上傳或下載作為跨 Job 傳遞。建置、測試及驗證使用暫存工作區；正式版本可沿用 Repo、正式 Release 資產及原有交付途徑。不得以 CI Artifact 代替正式交付。既有 Artifact 不因規範變更而額外批次刪除；到期後依原有七天清理及保留條件處理其 Run。
 
 ## 正式接管及驗證收據
 
