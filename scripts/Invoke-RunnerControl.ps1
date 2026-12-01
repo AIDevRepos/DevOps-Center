@@ -14,8 +14,12 @@ try {
     if ($report.recommendation -notin @('VM_ADVISED','LOW_HEADROOM_VM_OFFLINE','GITHUB_HOSTED_ESTIMATED','REVIEW_REQUIRED')) { throw 'Unknown recommendation.' }
     Write-Host "ROUTE_RECOMMENDATION=$($report.recommendation)"
     if ($Mode -eq 'observe') {
-        if ($report.billing.status -ne 'READ_OK') { Write-Host 'BILLING_OBSERVATION=UNVERIFIED'; exit 1 }
-        if ($report.vm.status -notin @('ONLINE_IDLE','ONLINE_BUSY','OFFLINE')) { Write-Host 'VM_OBSERVATION=UNVERIFIED'; exit 1 }
+        $known = @('READ_OK','READ_FAILED','TOKEN_MISSING','SCHEMA_UNEXPECTED','ONLINE_IDLE','ONLINE_BUSY','OFFLINE','NOT_FOUND','UNKNOWN')
+        $billingStatus = if ($report.billing.status -in $known) { $report.billing.status } else { 'UNKNOWN' }
+        $vmStatus = if ($report.vm.status -in $known) { $report.vm.status } else { 'UNKNOWN' }
+        Write-Host "BILLING_STATUS=$billingStatus"
+        Write-Host "VM_STATUS=$vmStatus"
+        if ($billingStatus -ne 'READ_OK' -or $vmStatus -notin @('ONLINE_IDLE','ONLINE_BUSY','OFFLINE')) { exit 1 }
         $path = "orgs/$($env:GITHUB_REPOSITORY_OWNER)/actions/variables/CI_ROUTER_BOOTSTRAP"
         $raw = & gh api $path 2>$null
         if ($LASTEXITCODE -ne 0 -or -not $raw) { throw 'Route variable unavailable.' }

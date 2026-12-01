@@ -89,32 +89,22 @@ function Read-Api([string]$Token,[string]$Endpoint,[string]$Property) {
     if ([string]::IsNullOrWhiteSpace($Token)) {
         return [pscustomobject]@{ status='TOKEN_MISSING'; payload=$null }
     }
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        return [pscustomobject]@{ status='GITHUB_CLI_UNAVAILABLE'; payload=$null }
-    }
-    $oldToken = $env:GH_TOKEN
     try {
-        $env:GH_TOKEN = $Token
-        $raw = & gh api -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2026-03-10' $Endpoint 2>$null
-        $exitCode = $LASTEXITCODE
-        $global:LASTEXITCODE = 0
-        if ($exitCode -ne 0 -or -not $raw) {
-            return [pscustomobject]@{ status='READ_FAILED'; payload=$null }
+        # Match the API version qualified by the controller's PAT probe.
+        # Do not emit headers, response bodies, or exception details in public logs.
+        $headers = @{
+            Authorization = "Bearer $Token"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+            'User-Agent' = 'devops-capacity-observer'
         }
-        $obj = ($raw | Out-String | ConvertFrom-Json -Depth 30)
+        $obj = Invoke-RestMethod -Uri ("https://api.github.com/" + $Endpoint) -Headers $headers -Method Get -TimeoutSec 25 -ErrorAction Stop
         if ($null -eq $obj.$Property) {
             return [pscustomobject]@{ status='SCHEMA_UNEXPECTED'; payload=$null }
         }
         return [pscustomobject]@{ status='READ_OK'; payload=$obj }
     } catch {
-        $global:LASTEXITCODE = 0
         return [pscustomobject]@{ status='READ_FAILED'; payload=$null }
-    } finally {
-        if ($null -eq $oldToken) {
-            Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
-        } else {
-            $env:GH_TOKEN = $oldToken
-        }
     }
 }
 function Assert([bool]$Value,[string]$Message) {

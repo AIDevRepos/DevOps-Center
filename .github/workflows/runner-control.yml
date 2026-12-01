@@ -3,7 +3,7 @@ name: Runner control qualification
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/runner-control.yml', 'scripts/Invoke-RunnerControl.ps1']
+    paths: ['.github/workflows/runner-control.yml', 'scripts/Invoke-RunnerControl.ps1', 'scripts/Get-OrgCiCapacity.ps1']
   workflow_dispatch:
     inputs:
       mode:
