@@ -1,0 +1,11 @@
+name: Connector smoke test
+on:
+  push:
+    branches: ['test/ci-connector-261209']
+permissions: {}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo CI_TEST_OK
