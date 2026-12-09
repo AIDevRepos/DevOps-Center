@@ -52,6 +52,18 @@ Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列�
 
 所有 CI 禁止保存 Actions Artifact，包括以 Artifact 上傳或下載作為跨 Job 傳遞。建置、測試及驗證使用暫存工作區；正式版本可沿用 Repo、正式 Release 資產及原有交付途徑。不得以 CI Artifact 代替正式交付。既有 Artifact 不因規範變更而額外批次刪除；到期後依原有七天清理及保留條件處理其 Run。
 
+## AI／Connector CI 操作規範（2026-12-09）
+
+適用 AIDevRepos 全部新建、既有、Fork 及非 DEVPRJ 專案。中央 CI 及上游同步以本控制中心為現行權威；各產品保留自己的 CI。
+
+- 正常開發使用既有 Push／PR CI，依實際變更及授權提交原始碼、Workflow、查詢 Run／Job／Logs，或對符合既有重跑條件的 Run 使用提供者支援的重跑操作。不要為普通開發另加觸發器、空提交、排程或每案探測。
+- 主動同步或 Dispatch 只使用正式已授權的觸發入口及當次工具確實提供的操作；沒有相應工具時，明確提供既有手動入口或使用者可執行的正式命令。不得使用臨時高權限 Workflow 或其他替代路徑繞過安全攔截；不修改既有中央架構以規避工具限制。
+- 缺少 Dispatch 工具、GitHub API 拒絕、Runner／CI 失敗、安全攔截分開回報。單次攔截不代表 GitHub 封鎖、永久限制或一般 Push CI 失效；不推測未公開的原因。停止遭安全攔截的操作，繼續其他獲授權且未受影響的開發；不重送或改寫同一被攔截操作以規避檢查。
+- 只有出現具體能力疑點且有實際需要時，才在隔離測試分支做無憑證、無跨 Repo 寫入、無 Artifact 的普通 CI smoke test。依實際 Commit、Run ID、結論及必要日誌判定；Dispatch 接受不等於同步成功，須核對目標追蹤分支與實際來源版本。
+- 一般 CI 維持最小權限、既有 Runner 路由、無 Artifact；不將歷史相容入口誤作現行控制器。不得因本規範批次重寫既有專案 Workflow。
+
+已驗證：2026-12-09 無憑證的獨立分支 Workflow 建立及 Push CI 成功，[Run 48294360843](https://github.com/AIDevRepos/DevOps-Center/actions/runs/48294360843) 與[Run 48294392812](https://github.com/AIDevRepos/DevOps-Center/actions/runs/48294392812) 均輸出 CI_TEST_OK。這僅證明一般 Workflow／Push／日誌能力，未證明主動 Dispatch 或高權限跨 Repo 觸發可用。
+
 ## 正式接管及驗證收據
 
 - PAT 讀取、組織變數原值 PATCH 及讀回通過。
