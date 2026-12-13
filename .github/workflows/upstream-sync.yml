@@ -34,7 +34,9 @@ jobs:
   sync:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
+    outputs:
+      source_status: ${{ steps.source.outcome }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -42,6 +44,8 @@ jobs:
       - name: Local Git regressions
         run: python3 -m unittest discover -s tests -v
       - name: Synchronize configured targets
+        id: source
+        timeout-minutes: 30
         env:
           GH_SYNC_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
@@ -54,11 +58,21 @@ jobs:
           set -euo pipefail
           args=(--cohort "$SYNC_COHORT" --slot "$SYNC_SLOT" --key "$SYNC_KEY")
           if [[ "$SYNC_APPLY" == 'true' ]]; then args+=(--apply); fi
-          python3 scripts/upstream_sync.py "${args[@]}"
+          python3 scripts/upstream_sync.py "${args[@]}" --receipt-file "$RUNNER_TEMP/upstream-receipts.json"
+      - name: 下游 CI 獨立驗收（唯讀）
+        if: ${{ always() && !cancelled() && steps.source.outcome != 'skipped' }}
+        timeout-minutes: 40
+        env:
+          GH_SYNC_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
+          UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
+        run: python3 scripts/downstream_ci.py --receipt-file "$RUNNER_TEMP/upstream-receipts.json"
+      - name: 清除暫存驗收資料
+        if: ${{ always() }}
+        run: rm -f -- "$RUNNER_TEMP/upstream-receipts.json"
   weekly-cleanup:
     name: 每週分支及 Actions 紀錄清理
     needs: sync
-    if: github.ref == 'refs/heads/main' && github.event_name == 'schedule' && github.event.schedule == '17 3 * * 0' && needs.sync.result == 'success'
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && github.event.schedule == '17 3 * * 0' && needs.sync.outputs.source_status == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private-configured source synchronization on an independent public controller."""
 import argparse
+import datetime as dt
 import base64
 import hashlib
 import json
@@ -117,7 +118,7 @@ def validate(config, owner):
             raise SyncError('INVALID_HANDOFF')
 
 
-def sync_patch(workdir, row, dry_run):
+def sync_patch(workdir, row, dry_run, receipt=None):
     dest = clone(workdir, row['repository'], 'main', 'private')
     upstream_ref = 'refs/remotes/upstream/source'
     run(dest, 'remote', 'add', 'upstream', source_url(row))
@@ -167,9 +168,14 @@ def sync_patch(workdir, row, dry_run):
     run(dest, 'config', 'user.name', 'github-actions[bot]')
     run(dest, 'config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com')
     run(dest, 'commit', '--quiet', '-m', 'chore: sync upstream source (exclude workflows)')
+    target_sha = output(dest, 'rev-parse', 'HEAD')
+    if receipt is not None:
+        receipt.update(kind='push', head_sha=target_sha, branch='main', workflow='.github/workflows/ci.yml', started=dt.datetime.now(dt.timezone.utc).isoformat())
     run(dest, 'push', '--quiet', 'origin', 'HEAD:refs/heads/main')
     if remote_branch_sha(dest, 'origin', 'refs/heads/main') != output(dest, 'rev-parse', 'HEAD'):
         raise SyncError('REMOTE_VERIFICATION_FAILED')
+    if receipt is not None:
+        receipt['verified'] = True
     return 'updated main', upstream_sha[:12]
 
 
@@ -186,12 +192,14 @@ def remote_branch_sha(cwd, remote, ref):
     return fields[0]
 
 
-def dispatch_tracking_ready(cwd, row, tracking_sha, source_sha, dry_run):
+def dispatch_tracking_ready(cwd, row, tracking_sha, source_sha, dry_run, receipt=None):
     """Only a verified tracking result may hand off to its configured owner."""
     if dry_run or not row.get('afterSyncEvent'):
         return False
     if row['mode'] != 'sanitized-track':
         raise SyncError('INVALID_HANDOFF')
+    if receipt is not None:
+        receipt.update(kind='dispatch', verified=True, accepted=False)
     try:
         owner_sha = remote_branch_sha(cwd, repository_url(row['repository']), 'refs/heads/main')
         workflow_sha = output(Path(__file__).resolve().parents[1], 'rev-parse', 'HEAD')
@@ -209,6 +217,9 @@ def dispatch_tracking_ready(cwd, row, tracking_sha, source_sha, dry_run):
             'run': {'repository': os.environ.get('GITHUB_REPOSITORY', ''),
                     'id': os.environ.get('GITHUB_RUN_ID', ''),
                     'attempt': os.environ.get('GITHUB_RUN_ATTEMPT', '')}}}
+        if receipt is not None:
+            receipt.update(head_sha=owner_sha, branch='main', workflow='.github/workflows/localize-upstream.yml',
+                           payload=payload['client_payload'], started=dt.datetime.now(dt.timezone.utc).isoformat())
         request = urllib.request.Request(
             'https://api.github.com/repos/{}/dispatches'.format(row['repository']),
             data=json.dumps(payload, ensure_ascii=True).encode('utf-8'), method='POST',
@@ -223,10 +234,12 @@ def dispatch_tracking_ready(cwd, row, tracking_sha, source_sha, dry_run):
         # The tracking branch has already been verified. Preserve it; retry the
         # existing sync entry later to re-dispatch on the no-change path.
         raise SyncError('TRACKING_VERIFIED_HANDOFF_FAILED') from None
+    if receipt is not None:
+        receipt['accepted'] = True
     return True
 
 
-def sync_track(workdir, row, dry_run):
+def sync_track(workdir, row, dry_run, receipt=None):
     """Bootstrap or advance only a sanitized tracking branch, never product code."""
     target = row['targetBranch']
     target_ref = 'refs/heads/' + target
@@ -269,7 +282,7 @@ def sync_track(workdir, row, dry_run):
     if output(dest, 'rev-parse', 'refs/remotes/sanitized/source') != sanitized_sha:
         raise SyncError('Fetched sanitized SHA does not match the validated source')
     if old_sha == sanitized_sha:
-        dispatch_tracking_ready(dest, row, sanitized_sha, original_sha, dry_run)
+        dispatch_tracking_ready(dest, row, sanitized_sha, original_sha, dry_run, receipt)
         return 'no change', original_sha[:12]
     if old_sha and run(dest, 'merge-base', '--is-ancestor', old_sha, sanitized_sha,
            allow_failure=True).returncode:
@@ -281,7 +294,7 @@ def sync_track(workdir, row, dry_run):
         '{}:{}'.format(sanitized_sha, target_ref))
     if remote_branch_sha(dest, 'origin', target_ref) != sanitized_sha:
         raise SyncError('Remote tracking branch SHA does not match the pushed source')
-    dispatch_tracking_ready(dest, row, sanitized_sha, original_sha, dry_run)
+    dispatch_tracking_ready(dest, row, sanitized_sha, original_sha, dry_run, receipt)
     return ('updated ' if old_sha else 'initialized ') + target, original_sha[:12]
 
 
@@ -323,6 +336,7 @@ def main():
     parser.add_argument('--slot', type=int, default=0, help='1-based private configuration row; 0 selects cohort')
     parser.add_argument('--key', default='', help='SHA256 of exact registered repository name')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--receipt-file', type=Path)
     args = parser.parse_args()
     if not os.environ.get('GH_SYNC_TOKEN') or not os.environ.get('UPSTREAM_CONFIG_JSON'):
         raise SyncError('CONFIG_OR_CREDENTIAL_MISSING')
@@ -338,25 +352,30 @@ def main():
     if not rows:
         raise SyncError('NO_SELECTED_ROWS')
     failures = 0
+    receipts = []
+    if args.receipt_file:
+        args.receipt_file.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='upstream-sync-') as tmp:
         for i, row in rows:
             workspace = Path(tmp) / ('repo' + str(i))
             workspace.mkdir()
             os.environ['SYNC_TARGET_URL'] = repository_url(row['repository'])
+            receipt = {'slot': i, 'repository': row['repository'], 'kind': 'none', 'verified': False, 'source': 'FAILED'}
+            receipts.append(receipt)
             try:
                 mode = row['mode']
                 if mode == 'source-patch':
-                    result, _ = sync_patch(workspace, row, not args.apply)
+                    result, _ = sync_patch(workspace, row, not args.apply, receipt)
                 elif mode == 'sanitized-track':
-                    result, _ = sync_track(workspace, row, not args.apply)
+                    result, _ = sync_track(workspace, row, not args.apply, receipt)
                 elif mode == 'snapshot-track':
                     result, _ = sync_snapshot(workspace, row, not args.apply, run,
                                               output, clone, SyncError,
                                               repository_url(row['repository']), source_url(row))
                 else:
                     result, _ = sync_fast_forward(workspace, row, not args.apply)
-                print('slot={} status={}'.format(i, 'NO_CHANGE' if result == 'no change' else
-                      ('UPDATED' if args.apply else 'PREPARED')), flush=True)
+                receipt['source'] = 'NO_CHANGE' if result == 'no change' else ('UPDATED' if args.apply else 'PREPARED')
+                print('slot={} status={}'.format(i, receipt['source']), flush=True)
             except Exception as exc:
                 failures += 1
                 # Fixed allowlisted categories only; never emit arbitrary exception text.
@@ -376,9 +395,15 @@ def main():
                         code = 'HISTORY_REVIEW'
                     elif 'baseline' in message or 'snapshot state' in message:
                         code = 'BASELINE_REVIEW'
+                if code == 'TRACKING_VERIFIED_HANDOFF_FAILED':
+                    receipt['source'] = 'VERIFIED_HANDOFF_FAILED'
                 print('slot={} status=FAILED code={}'.format(i, code), flush=True)
             finally:
                 os.environ.pop('SYNC_TARGET_URL', None)
+    if args.receipt_file:
+        fd = os.open(args.receipt_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump({'schema': 1, 'dry_run': not args.apply, 'rows': receipts}, stream)
     print('SYNC_RESULT rows={} failures={} dry_run={}'.format(len(rows), failures, not args.apply))
     return 1 if failures else 0
 
