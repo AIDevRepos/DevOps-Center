@@ -28,7 +28,7 @@
 | UPSTREAM_CONFIG_JSON | 舊登錄首次遷移來源；索引 ready 後不再作正式清單 |
 | ROUTE_CONFIG_JSON | 私有 Runner 身分及保守額度門檻 |
 
-同步清單格式（虛構範例）：
+`UPSTREAM_CONFIG_JSON` 的舊清單格式（僅供已有登錄首次遷移參考，虛構範例）：
 
 ```json
 {"schema":1,"owner":"example-org","repositories":[{"repository":"example-org/private-project","upstream":"example-source/project","provider":"gitee","upstreamBranch":"main","targetBranch":"upstream","mode":"fast-forward-track","frequency":"monthly"}]}
@@ -66,9 +66,11 @@ Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列�
 
 ## 私有專案自主登錄與中央增量索引
 
-新專案在私有預設分支新增 `.github/upstream-sync.json`，格式為 `{"schema":1,"enabled":true,"sync":{...原單筆同步設定...}}`；由現有每日 Onboarding 發現及驗證，無須逐案修改 Secret。中央索引存於既有私有控制資料專用分支，公開 Repo 不存專案資料。既有 Secret 僅作首次遷移來源及 bootstrap 正式 writer；索引 ready 後，以已驗證索引內的舊契約／暫停清單和各私有專案設定為準，不回退 Secret。首次遷移要求原每筆 active 登錄與實際專案設定完全相符（預設 provider/frequency 正規化），才寫入索引並讀回。原 paused 項目保持暫停，不會因設定檔出現而自動啟用。既有序號保留，新項目追加，刪除後不重用序號。
+符合資格的新建或既有專案在私有 Repo 的預設分支提交 `.github/upstream-sync.json`，格式為 `{"schema":1,"enabled":true,"sync":{...原單筆同步設定...}}`；由現有每日 Onboarding 發現及驗證，無須逐案修改 Secret。中央索引存於既有私有控制資料專用分支，公開 Repo 不存專案資料。既有 Secret 僅作首次遷移來源及 bootstrap 正式 writer；索引 ready 後，以已驗證索引內的舊契約／暫停清單和各私有專案設定為準，不回退 Secret。首次遷移要求原每筆 active 登錄與實際專案設定完全相符（預設 provider/frequency 正規化），才寫入索引並讀回。原 paused 項目保持暫停，不會因設定檔出現而自動啟用。既有序號保留，新項目追加，刪除後不重用序號。
 
-每天完整分頁取得組織 Repo 清單，限可存取、未封存／停用、非 fork 的私有 Repo；每次只讀設定檔，使用 ETag 304 重用已驗證設定及 Blob SHA，不下載完整 Repo。正式同步僅分頁讀取組織 Repo metadata 以定位私有索引宿主，並只重查已登錄設定及 Repo 身分，不重新逐一掃描全組織設定；刪除設定或 enabled=false 停止同步。未發現的新 Repo 於下一次 Onboarding 納入，手動 key 仍沿用；無法確認設定或索引時停止，不將失權視為可寫入。管理者可用既有 Onboarding 手動正式入口提前發現，不新增排程。新 source-patch 或 afterSyncEvent 契約需中央先完成資格驗證，現有契約保持原樣；新追蹤模式可直接自主登錄。source-patch 排除專案登錄檔，避免上游變更登錄權限。
+每天完整分頁取得組織 Repo 清單，限可存取、未封存／停用、非 fork 的私有 Repo；每次只讀設定檔，使用 ETag 304 重用已驗證設定及 Blob SHA，不下載完整 Repo。正式同步僅分頁讀取組織 Repo metadata 以定位私有索引宿主，並只重查已登錄設定及 Repo 身分，不重新逐一掃描全組織設定；刪除設定或 enabled=false 停止同步。未發現的新 Repo 於下一次 Onboarding 納入，手動 key 仍沿用；無法確認設定或索引時停止，不將失權視為可寫入。管理者可用既有 Onboarding 手動正式入口提前登錄，不新增排程。新 source-patch 或 afterSyncEvent 契約需中央先完成資格驗證，現有契約保持原樣；新追蹤模式可直接自主登錄。source-patch 排除專案登錄檔，避免上游變更登錄權限。
+
+確認登錄進度時，Onboarding 的 `apply=False` 只證明盤點與遷移核對結果。既有每日排程或 [Onboarding 手動入口](https://github.com/AIDevRepos/DevOps-Center/actions/workflows/org-ci-onboarding.yml)（關閉 `dry_run`）成功寫入並讀回索引後，才確認 ready 及該專案正式登錄。接著使用[中央上游同步](https://github.com/AIDevRepos/DevOps-Center/actions/workflows/upstream-sync.yml)選定該項目的 slot 或既有匿名 key，先以 `apply=false` 驗證候選，再依既有排程或核准的手動同步核對 Run、目標分支 SHA 與來源版本。公開紀錄僅保留匿名序號和彙總。
 
 來源同步最多三個獨立 process 並行，認證環境及工作區隔離，原來源時間上限調整至 90 分鐘，總 Job 140 分鐘；同一中央 concurrency group 禁止重疊寫入。下游驗收最多四個並行唯讀查詢，使用本次暫存設定及收據，清理／盤點沿用同一索引且保留目標及索引分支。無 Artifact，無新增 PAT／Secret。
 
@@ -76,10 +78,10 @@ Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列�
 
 新增 GitHub 來源專用模式，僅寫入 `upstream-track`，不接收 `upstreamBranch` 或 `afterSyncEvent`。可明確選擇 `stable-tags`（原始官方 Repo 符合固定 major.minor.patch 的 Tag，包含 annotated tag 解參照）或 `github-releases`（另要求正式已發布、非 draft／prerelease 的 GitHub Release）。以固定系列及已核准 baseline Tag／完整 SHA 為下限，選取最高數字 patch，排除 preview、跨系列及降版；基準或已追蹤 Tag 被移動即停止；同一次執行推送前再核對基準、上一版及候選 Tag，GitHub Release 模式亦重查發布狀態。既有追蹤分支的模式／版本系列／基準不可直接改寫，跨系列須另行審查遷移。Tag 模式不宣稱存在 GitHub Releases 頁面。版本選擇不代表產品接受。
 
-`UPSTREAM_CONFIG_JSON.repositories` 單筆虛構範例（沿用現有 Secret，勿覆蓋其他項目）：
+專案預設分支 `.github/upstream-sync.json` 自主登錄範例（名稱、版本及 SHA 為虛構值）：
 
 ```json
-{"repository":"example-org/private-project","upstream":"example-source/project","targetBranch":"upstream-track","mode":"selective-release-track","frequency":"weekly","releasePolicy":{"refType":"stable-tags","tagPrefix":"v","series":"1.0","baselineTag":"v1.0.1","baselineSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"selection":{"paths":["src/module/","eng/Version.Details.xml","LICENSE"],"dependencies":[{"id":"runtime","repository":"example-source/runtime","paths":["lib/"],"pin":{"manifestPath":"eng/Version.Details.xml","dependencyNames":["Example.Dependency"],"sourceMapping":null}}]}}
+{"schema":1,"enabled":true,"sync":{"repository":"example-org/private-project","upstream":"example-source/project","targetBranch":"upstream-track","mode":"selective-release-track","frequency":"weekly","releasePolicy":{"refType":"stable-tags","tagPrefix":"v","series":"1.0","baselineTag":"v1.0.1","baselineSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"selection":{"paths":["src/module/","eng/Version.Details.xml","LICENSE"],"dependencies":[{"id":"runtime","repository":"example-source/runtime","paths":["lib/"],"pin":{"manifestPath":"eng/Version.Details.xml","dependencyNames":["Example.Dependency"],"sourceMapping":null}}]}}}
 ```
 
 選擇範圍為精確檔案或尾端 `/` 的目錄遞迴，不支援任意 glob；每項均須存在，不接受 symlink、submodule、路徑穿越、Workflow。跨 Repo pin 首版支援 .NET `Version.Details.xml` 類型：明確名稱的 `Dependency/Uri` 與 `Sha` 一致，可另指定 `Source Mapping` 驗證同一 pin；不跟隨該相依 Repo 最新 branch。未支援的其他 manifest 格式不硬套。Git 部分 fetch 只在暫存 bare repo 讀取所選版本與 blob，批次取得選取內容，核對原始 Git blob SHA、SHA256 和大小；不 checkout 或執行來源。每次最多 10,000 檔、單檔 16 MiB、合計 128 MiB，超限停止，不偷偷截斷。
