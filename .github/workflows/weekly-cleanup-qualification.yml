@@ -22,6 +22,7 @@ jobs:
         env:
           GH_SYNC_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
+          UPSTREAM_REGISTRY: '1'
         run: python3 scripts/weekly_cleanup.py
       - name: 組織 CI Artifact 引用唯讀稽核
         env:

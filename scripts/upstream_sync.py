@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private-configured source synchronization on an independent public controller."""
 import argparse
+import concurrent.futures
 import datetime as dt
 import base64
 import hashlib
@@ -154,7 +155,8 @@ def sync_patch(workdir, row, dry_run, receipt=None):
         return 'no change', upstream_sha[:12]
     patch = run(dest, 'diff', '--binary', '--no-ext-diff', base, upstream_sha,
                 '--', '.', ':(exclude).github/workflows',
-                ':(exclude).github/upstream-sync-state.json', binary=True).stdout
+                ':(exclude).github/upstream-sync-state.json',
+                ':(exclude).github/upstream-sync.json', binary=True).stdout
     if patch:
         result = run(dest, 'apply', '--3way', '--index', '--whitespace=nowarn',
                      stdin=patch, allow_failure=True, binary=True)
@@ -162,7 +164,7 @@ def sync_patch(workdir, row, dry_run, receipt=None):
             raise SyncError('Source conflict (no push); reviewed integration required: '
                             + result.stderr.decode('utf-8', errors='replace').strip()[-240:])
     changes = output(dest, 'diff', '--cached', '--name-only')
-    if any(p.startswith('.github/workflows/') for p in changes.splitlines()):
+    if any(p.startswith('.github/workflows/') or p == '.github/upstream-sync.json' for p in changes.splitlines()):
         raise SyncError('Upstream workflow change reached staging; refusing push')
     state = {'schema': 1, 'repository': row['upstream'],
              'branch': row['upstreamBranch'], 'upstreamCommit': upstream_sha,
@@ -338,6 +340,62 @@ def sync_fast_forward(workdir, row, dry_run):
     return 'updated', wanted[:12]
 
 
+def sync_one(task):
+    i, row, tmp, apply = task
+    failed = False
+    workspace = Path(tmp) / ('repo' + str(i))
+    workspace.mkdir()
+    os.environ['SYNC_TARGET_URL'] = repository_url(row['repository'])
+    receipt = {'slot': i, 'repository': row['repository'], 'kind': 'none', 'verified': False, 'source': 'FAILED'}
+    try:
+        mode = row['mode']
+        if mode == 'source-patch':
+            result, _ = sync_patch(workspace, row, not apply, receipt)
+        elif mode == 'sanitized-track':
+            result, _ = sync_track(workspace, row, not apply, receipt)
+        elif mode == 'snapshot-track':
+            result, _ = sync_snapshot(workspace, row, not apply, run,
+                                      output, clone, SyncError,
+                                      repository_url(row['repository']), source_url(row))
+        elif mode == SELECTIVE_MODE:
+            result, _ = sync_selective(workspace, row, not apply, run, output,
+                                       remote_branch_sha, repository_url)
+        else:
+            result, _ = sync_fast_forward(workspace, row, not apply)
+        receipt['source'] = 'NO_CHANGE' if result == 'no change' else ('UPDATED' if apply else 'PREPARED')
+        message = 'slot={} status={}'.format(i, receipt['source'])
+    except Exception as exc:
+        failed = True
+        # Fixed allowlisted categories only; never emit arbitrary exception text.
+        code = 'SYNC_FAILED'
+        if isinstance(exc, SelectiveError):
+            if re.fullmatch(r'SELECTIVE_(?:CONFIG|TAG_INVALID|RELEASE_READ_FAILED|BASELINE_CHANGED|TAG_CHANGED|PIN_INVALID|TREE_INVALID|SCOPE_MISSING|BLOB_INVALID|SCOPE_LIMIT|SOURCE_MOVED|BASELINE_REVIEW|TARGET_MOVED)', str(exc)):
+                code = str(exc)
+            elif str(exc) == 'REMOTE_VERIFICATION_FAILED':
+                code = str(exc)
+        elif isinstance(exc, SyncError):
+            message = str(exc)
+            if re.fullmatch(r'GIT_(?:CLONE|FETCH|INIT|CONFIG|REV_PARSE|FILTER_BRANCH|DIFF|APPLY|CAT_FILE|READ_TREE|RM|PUSH|COMMIT|ADD|CHECKOUT|LOG|LS_TREE|LS_FILES|MERGE_BASE|REMOTE)_FAILED', message):
+                code = message
+            elif message in ('REMOTE_BRANCH_READ_FAILED', 'REVIEW_REQUIRED_BASELINE',
+                             'TARGET_MOVED', 'SOURCE_MOVED', 'NON_FAST_FORWARD',
+                             'WORKFLOW_HISTORY_REQUIRES_REVIEW', 'REMOTE_VERIFICATION_FAILED',
+                             'TRACKING_VERIFIED_HANDOFF_FAILED'):
+                code = message
+            elif message.startswith('Source conflict'):
+                code = 'SOURCE_CONFLICT'
+            elif 'diverged' in message or 'rewrite' in message:
+                code = 'HISTORY_REVIEW'
+            elif 'baseline' in message or 'snapshot state' in message:
+                code = 'BASELINE_REVIEW'
+        if code == 'TRACKING_VERIFIED_HANDOFF_FAILED':
+            receipt['source'] = 'VERIFIED_HANDOFF_FAILED'
+        message = 'slot={} status=FAILED code={}'.format(i, code)
+    finally:
+        os.environ.pop('SYNC_TARGET_URL', None)
+    return receipt, failed, message
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cohort', choices=('all', 'weekly', 'monthly'), default='all')
@@ -346,17 +404,21 @@ def main():
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--receipt-file', type=Path)
     args = parser.parse_args()
-    if not os.environ.get('GH_SYNC_TOKEN') or not os.environ.get('UPSTREAM_CONFIG_JSON'):
+    if not os.environ.get('GH_SYNC_TOKEN'):
         raise SyncError('CONFIG_OR_CREDENTIAL_MISSING')
     owner = os.environ.get('GITHUB_REPOSITORY_OWNER', '')
-    config = json.loads(os.environ['UPSTREAM_CONFIG_JSON'])
+    from upstream_registry import load_config
+    config = load_config(owner, os.environ['GH_SYNC_TOKEN'])
     validate(config, owner)
     if args.key and (args.slot or not re.fullmatch(r'[0-9a-f]{64}', args.key)):
         raise SyncError('INVALID_TARGET_KEY')
-    rows = [(i, row) for i, row in enumerate(config['repositories'], 1)
-            if (hashlib.sha256(row['repository'].encode()).hexdigest() == args.key if args.key else
-                i == args.slot if args.slot else
-                args.cohort == 'all' or row.get('frequency', 'weekly') == args.cohort)]
+    slots = config.get('registrySlots', {})
+    def select():
+        return [(slots.get(row['repository'],i),row) for i,row in enumerate(config['repositories'],1)
+                if (hashlib.sha256(row['repository'].encode()).hexdigest() == args.key if args.key else
+                    slots.get(row['repository'],i) == args.slot if args.slot else
+                    args.cohort == 'all' or row.get('frequency','weekly') == args.cohort)]
+    rows = select()
     if not rows:
         raise SyncError('NO_SELECTED_ROWS')
     failures = 0
@@ -364,62 +426,16 @@ def main():
     if args.receipt_file:
         args.receipt_file.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='upstream-sync-') as tmp:
-        for i, row in rows:
-            workspace = Path(tmp) / ('repo' + str(i))
-            workspace.mkdir()
-            os.environ['SYNC_TARGET_URL'] = repository_url(row['repository'])
-            receipt = {'slot': i, 'repository': row['repository'], 'kind': 'none', 'verified': False, 'source': 'FAILED'}
-            receipts.append(receipt)
-            try:
-                mode = row['mode']
-                if mode == 'source-patch':
-                    result, _ = sync_patch(workspace, row, not args.apply, receipt)
-                elif mode == 'sanitized-track':
-                    result, _ = sync_track(workspace, row, not args.apply, receipt)
-                elif mode == 'snapshot-track':
-                    result, _ = sync_snapshot(workspace, row, not args.apply, run,
-                                              output, clone, SyncError,
-                                              repository_url(row['repository']), source_url(row))
-                elif mode == SELECTIVE_MODE:
-                    result, _ = sync_selective(workspace, row, not args.apply, run, output,
-                                               remote_branch_sha, repository_url)
-                else:
-                    result, _ = sync_fast_forward(workspace, row, not args.apply)
-                receipt['source'] = 'NO_CHANGE' if result == 'no change' else ('UPDATED' if args.apply else 'PREPARED')
-                print('slot={} status={}'.format(i, receipt['source']), flush=True)
-            except Exception as exc:
-                failures += 1
-                # Fixed allowlisted categories only; never emit arbitrary exception text.
-                code = 'SYNC_FAILED'
-                if isinstance(exc, SelectiveError):
-                    if re.fullmatch(r'SELECTIVE_(?:CONFIG|TAG_INVALID|RELEASE_READ_FAILED|BASELINE_CHANGED|TAG_CHANGED|PIN_INVALID|TREE_INVALID|SCOPE_MISSING|BLOB_INVALID|SCOPE_LIMIT|SOURCE_MOVED|BASELINE_REVIEW|TARGET_MOVED)', str(exc)):
-                        code = str(exc)
-                    elif str(exc) == 'REMOTE_VERIFICATION_FAILED':
-                        code = str(exc)
-                elif isinstance(exc, SyncError):
-                    message = str(exc)
-                    if re.fullmatch(r'GIT_(?:CLONE|FETCH|INIT|CONFIG|REV_PARSE|FILTER_BRANCH|DIFF|APPLY|CAT_FILE|READ_TREE|RM|PUSH|COMMIT|ADD|CHECKOUT|LOG|LS_TREE|LS_FILES|MERGE_BASE|REMOTE)_FAILED', message):
-                        code = message
-                    elif message in ('REMOTE_BRANCH_READ_FAILED', 'REVIEW_REQUIRED_BASELINE',
-                                     'TARGET_MOVED', 'SOURCE_MOVED', 'NON_FAST_FORWARD',
-                                     'WORKFLOW_HISTORY_REQUIRES_REVIEW', 'REMOTE_VERIFICATION_FAILED',
-                                     'TRACKING_VERIFIED_HANDOFF_FAILED'):
-                        code = message
-                    elif message.startswith('Source conflict'):
-                        code = 'SOURCE_CONFLICT'
-                    elif 'diverged' in message or 'rewrite' in message:
-                        code = 'HISTORY_REVIEW'
-                    elif 'baseline' in message or 'snapshot state' in message:
-                        code = 'BASELINE_REVIEW'
-                if code == 'TRACKING_VERIFIED_HANDOFF_FAILED':
-                    receipt['source'] = 'VERIFIED_HANDOFF_FAILED'
-                print('slot={} status=FAILED code={}'.format(i, code), flush=True)
-            finally:
-                os.environ.pop('SYNC_TARGET_URL', None)
+        # 獨立 process：每個 Repo 的 Git 認證環境、工作區、派送及錯誤互不污染。
+        with concurrent.futures.ProcessPoolExecutor(max_workers=min(3,len(rows))) as pool:
+            for receipt, failed, message in pool.map(sync_one, [(i,row,tmp,args.apply) for i,row in rows]):
+                receipts.append(receipt)
+                failures += int(failed)
+                print(message, flush=True)
     if args.receipt_file:
         fd = os.open(args.receipt_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump({'schema': 1, 'dry_run': not args.apply, 'rows': receipts}, stream)
+            json.dump({'schema': 1, 'dry_run': not args.apply, 'rows': receipts, 'config': config}, stream)
     print('SYNC_RESULT rows={} failures={} dry_run={}'.format(len(rows), failures, not args.apply))
     return 1 if failures else 0
 

@@ -64,6 +64,14 @@ Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列�
 
 已驗證：2026-12-09 無憑證的獨立分支 Workflow 建立及 Push CI 成功，[Run 48294360843](https://github.com/AIDevRepos/DevOps-Center/actions/runs/48294360843) 與[Run 48294392812](https://github.com/AIDevRepos/DevOps-Center/actions/runs/48294392812) 均輸出 CI_TEST_OK。這僅證明一般 Workflow／Push／日誌能力，未證明主動 Dispatch 或高權限跨 Repo 觸發可用。
 
+## 私有專案自主登錄與中央增量索引
+
+新專案在私有預設分支新增 `.github/upstream-sync.json`，格式為 `{"schema":1,"enabled":true,"sync":{...原單筆同步設定...}}`；由現有每日 Onboarding 發現及驗證，無須逐案修改 Secret。中央索引存於既有私有控制資料專用分支，公開 Repo 不存專案資料。既有 Secret 僅作首次遷移來源及 bootstrap 正式 writer；索引 ready 後，以已驗證索引內的舊契約／暫停清單和各私有專案設定為準，不回退 Secret。首次遷移要求原每筆 active 登錄與實際專案設定完全相符（預設 provider/frequency 正規化），才寫入索引並讀回。原 paused 項目保持暫停，不會因設定檔出現而自動啟用。既有序號保留，新項目追加，刪除後不重用序號。
+
+每天完整分頁取得組織 Repo 清單，限可存取、未封存／停用、非 fork 的私有 Repo；每次只讀設定檔，使用 ETag 304 重用已驗證設定及 Blob SHA，不下載完整 Repo。正式同步讀索引並只重查已登錄設定及 Repo 身分，不重新全組織掃描；刪除設定或 enabled=false 停止同步。未發現的新 Repo 於下一次 Onboarding 納入，手動 key 仍沿用；無法確認設定或索引時停止，不將失權視為可寫入。管理者可用既有 Onboarding 手動正式入口提前發現，不新增排程。新 source-patch 或 afterSyncEvent 契約需中央先完成資格驗證，現有契約保持原樣；新追蹤模式可直接自主登錄。source-patch 排除專案登錄檔，避免上游變更登錄權限。
+
+來源同步最多三個獨立 process 並行，認證環境及工作區隔離，原來源時間上限調整至 90 分鐘，總 Job 140 分鐘；同一中央 concurrency group 禁止重疊寫入。下游驗收使用本次暫存設定及收據，清理／盤點沿用同一索引且保留目標及索引分支。無 Artifact，無新增 PAT／Secret。
+
 ## 選擇性正式版本追蹤（selective-release-track）
 
 新增 GitHub 來源專用模式，僅寫入 `upstream-track`，不接收 `upstreamBranch` 或 `afterSyncEvent`。可明確選擇 `stable-tags`（原始官方 Repo 符合固定 major.minor.patch 的 Tag，包含 annotated tag 解參照）或 `github-releases`（另要求正式已發布、非 draft／prerelease 的 GitHub Release）。以固定系列及已核准 baseline Tag／完整 SHA 為下限，選取最高數字 patch，排除 preview、跨系列及降版；基準或已追蹤 Tag 被移動即停止；同一次執行推送前再核對基準、上一版及候選 Tag，GitHub Release 模式亦重查發布狀態。既有追蹤分支的模式／版本系列／基準不可直接改寫，跨系列須另行審查遷移。Tag 模式不宣稱存在 GitHub Releases 頁面。版本選擇不代表產品接受。

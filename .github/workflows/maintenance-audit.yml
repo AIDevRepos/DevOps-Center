@@ -32,5 +32,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
+          UPSTREAM_REGISTRY: '1'
           AUDIT_SCOPE: ${{ inputs.scope || 'all' }}
         run: python3 scripts/maintenance_audit.py --scope "$AUDIT_SCOPE"

@@ -162,19 +162,20 @@ def main():
     parser.add_argument('--receipt-file',type=Path,required=True)
     args=parser.parse_args()
     owner=os.environ['GITHUB_REPOSITORY_OWNER']
-    config=json.loads(os.environ['UPSTREAM_CONFIG_JSON'])
-    validate(config,owner)
     data=json.loads(args.receipt_file.read_text(encoding='utf-8'))
+    config=data['config'] if 'config' in data else json.loads(os.environ['UPSTREAM_CONFIG_JSON'])
+    validate(config,owner)
+    slots_by_id={config.get('registrySlots',{}).get(r['repository'],i):r for i,r in enumerate(config['repositories'],1)}
     rows=data['rows']
     if data['schema']!=1 or type(data['dry_run']) is not bool or not rows:
         raise ValueError('invalid receipt')
     slots=set()
     for row in rows:
         i=row['slot']
-        if type(i) is not int or i<1 or i>len(config['repositories']) or i in slots:
+        if type(i) is not int or i not in slots_by_id or i in slots:
             raise ValueError('invalid slot')
         slots.add(i)
-        validate_receipt(row,config['repositories'][i-1])
+        validate_receipt(row,slots_by_id[i])
     states=monitor(CleanupApi(os.environ['GH_SYNC_TOKEN']),rows,data['dry_run'])
     counts=collections.Counter(states.values())
     lines=['## 下游 CI 驗收','','| 同步序號 | 來源結果 | 產品驗收 |','|---|---|---|']

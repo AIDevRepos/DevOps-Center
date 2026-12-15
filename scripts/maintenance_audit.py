@@ -11,7 +11,7 @@ from upstream_sync import validate
 
 RESERVED = frozenset(('main', 'master', 'net48', 'develop', 'development',
                       'production', 'ci-runner-state', 'wpfui-source-archives',
-                      'upstream', 'upstream-track'))
+                      'upstream', 'upstream-track', 'upstream-registry-state'))
 
 
 def ref_in_repo(side, repo, branch):
@@ -142,7 +142,8 @@ def main():
     token = os.environ.get('GH_TOKEN', '')
     if not token or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', owner):
         raise ValueError('CONFIG_MISSING')
-    targets = protected_targets(json.loads(os.environ['UPSTREAM_CONFIG_JSON']), owner)
+    from upstream_registry import load_config
+    targets = protected_targets(load_config(owner,token), owner)
     api = Api(token)
     repos = api.pages('orgs/{}/repos?type=all&per_page=100'.format(owner))
     if not repos:

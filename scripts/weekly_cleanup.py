@@ -217,6 +217,7 @@ def apply_item(api, item, owner, targets, keep_ids, cutoff):
 
 
 def main():
+    from upstream_registry import load_config
     parser = argparse.ArgumentParser()
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
@@ -224,7 +225,7 @@ def main():
     token = os.environ.get('GH_SYNC_TOKEN', '')
     if not token or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', owner):
         raise ValueError('CONFIG_MISSING')
-    config = json.loads(os.environ['UPSTREAM_CONFIG_JSON'])
+    config = load_config(owner, token)
     targets = protected_targets(config, owner)
     api = CleanupApi(token)
     cutoff = dt.datetime.now(dt.timezone.utc) - AGE
