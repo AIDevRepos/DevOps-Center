@@ -64,6 +64,20 @@ Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列�
 
 已驗證：2026-12-09 無憑證的獨立分支 Workflow 建立及 Push CI 成功，[Run 48294360843](https://github.com/AIDevRepos/DevOps-Center/actions/runs/48294360843) 與[Run 48294392812](https://github.com/AIDevRepos/DevOps-Center/actions/runs/48294392812) 均輸出 CI_TEST_OK。這僅證明一般 Workflow／Push／日誌能力，未證明主動 Dispatch 或高權限跨 Repo 觸發可用。
 
+## 選擇性正式版本追蹤（selective-release-track）
+
+新增 GitHub 來源專用模式，僅寫入 `upstream-track`，不接收 `upstreamBranch` 或 `afterSyncEvent`。可明確選擇 `stable-tags`（原始官方 Repo 符合固定 major.minor.patch 的 Tag，包含 annotated tag 解參照）或 `github-releases`（另要求正式已發布、非 draft／prerelease 的 GitHub Release）。以固定系列及已核准 baseline Tag／完整 SHA 為下限，選取最高數字 patch，排除 preview、跨系列及降版；基準或已追蹤 Tag 被移動即停止。Tag 模式不宣稱存在 GitHub Releases 頁面。版本選擇不代表產品接受。
+
+`UPSTREAM_CONFIG_JSON.repositories` 單筆虛構範例（沿用現有 Secret，勿覆蓋其他項目）：
+
+```json
+{"repository":"example-org/private-project","upstream":"example-source/project","targetBranch":"upstream-track","mode":"selective-release-track","frequency":"weekly","releasePolicy":{"refType":"stable-tags","tagPrefix":"v","series":"1.0","baselineTag":"v1.0.1","baselineSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"selection":{"paths":["src/module/","eng/Version.Details.xml","LICENSE"],"dependencies":[{"id":"runtime","repository":"example-source/runtime","paths":["lib/"],"pin":{"manifestPath":"eng/Version.Details.xml","dependencyNames":["Example.Dependency"],"sourceMapping":null}}]}}
+```
+
+選擇範圍為精確檔案或尾端 `/` 的目錄遞迴，不支援任意 glob；每項均須存在，不接受 symlink、submodule、路徑穿越、Workflow。跨 Repo pin 首版支援 .NET `Version.Details.xml` 類型：明確名稱的 `Dependency/Uri` 與 `Sha` 一致，可另指定 `Source Mapping` 驗證同一 pin；不跟隨該相依 Repo 最新 branch。未支援的其他 manifest 格式不硬套。Git 部分 fetch 只在暫存 bare repo 讀取所選版本與 blob，批次取得選取內容，核對原始 Git blob SHA、SHA256 和大小；不 checkout 或執行來源。每次最多 10,000 檔、單檔 16 MiB、合計 128 MiB，超限停止，不偷偷截斷。
+
+追蹤分支內容為 `sources/primary/原路徑`、`sources/<相依id>/原路徑`、`upstream-selection-state.json`（版本 Tag、commit、選擇範圍摘要、相依 pin、原始路徑、blob SHA、SHA256、大小）。完整 Git diff 提供新增、刪除、修改及相依版本變更；不自動推斷安全性或符號相依閉包。保留歷史，不覆寫非本模式分支；既有狀態與樹不符停止；以舊 tip 作唯一父 commit 並 exact lease 防止競爭覆寫，推送後讀回。Dry Run 產生候選 tree 但不寫入遠端。不改產品分支、不自動啟用候選轉換；來源同步結果及下游驗收依現行流程分列。新增選擇項須先由專案 Owner 確認實際路徑與相依閉包，中央登錄核准後再驗證。清理仍保留中央註冊目標。
+
 ## 上游同步及下游 CI 驗收規範（2026-12-14）
 
 - 分開記錄「來源同步／讀回」、「下游派送或 push 觸發」、「產品 CI 終態」及「每週清理」；不得以中央同步綠燈代替產品驗收。

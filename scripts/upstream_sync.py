@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from snapshot_sync import sync_snapshot
+from selective_release_sync import MODE as SELECTIVE_MODE, SelectiveError, validate_selective, sync_selective
 
 
 class SyncError(Exception):
@@ -88,6 +89,10 @@ def validate(config, owner):
         repo, upstream = row.get('repository'), row.get('upstream')
         target, source = row.get('targetBranch'), row.get('upstreamBranch')
         mode, provider = row.get('mode'), row.get('provider', 'github')
+        if mode == SELECTIVE_MODE:
+            if source is not None:
+                raise SyncError('INVALID_MODE_TARGET')
+            source = 'release-tags'  # internal validation only; no moving branch is used
         if not all(isinstance(x, str) for x in (repo, upstream, target, source, mode, provider)):
             raise SyncError('INVALID_CONFIG')
         name_pattern = r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
@@ -101,7 +106,8 @@ def validate(config, owner):
                 or row.get('frequency', 'weekly') not in ('weekly', 'monthly', 'manual')):
             raise SyncError('INVALID_CONFIG')
         seen.add(repo)
-        valid = ((mode == 'source-patch' and target == 'main' and provider == 'github')
+        valid = ((mode == SELECTIVE_MODE and target == 'upstream-track' and provider == 'github')
+                 or (mode == 'source-patch' and target == 'main' and provider == 'github')
                  or (mode == 'snapshot-track' and target == 'upstream-track'
                      and provider == 'github' and source == 'main')
                  or (mode == 'sanitized-track' and target in ('upstream', 'upstream-track')
@@ -110,6 +116,8 @@ def validate(config, owner):
                      and provider in ('github', 'gitee')))
         if not valid:
             raise SyncError('INVALID_MODE_TARGET')
+        if mode == SELECTIVE_MODE:
+            validate_selective(row)
         # Downstream event consumers must be qualified for the new controller
         # before activation; source-only dry runs are still supported.
         event = row.get('afterSyncEvent')
@@ -372,6 +380,9 @@ def main():
                     result, _ = sync_snapshot(workspace, row, not args.apply, run,
                                               output, clone, SyncError,
                                               repository_url(row['repository']), source_url(row))
+                elif mode == SELECTIVE_MODE:
+                    result, _ = sync_selective(workspace, row, not args.apply, run, output,
+                                               remote_branch_sha, repository_url)
                 else:
                     result, _ = sync_fast_forward(workspace, row, not args.apply)
                 receipt['source'] = 'NO_CHANGE' if result == 'no change' else ('UPDATED' if args.apply else 'PREPARED')
@@ -380,7 +391,12 @@ def main():
                 failures += 1
                 # Fixed allowlisted categories only; never emit arbitrary exception text.
                 code = 'SYNC_FAILED'
-                if isinstance(exc, SyncError):
+                if isinstance(exc, SelectiveError):
+                    if re.fullmatch(r'SELECTIVE_(?:CONFIG|TAG_INVALID|RELEASE_READ_FAILED|BASELINE_CHANGED|TAG_CHANGED|PIN_INVALID|TREE_INVALID|SCOPE_MISSING|BLOB_INVALID|SCOPE_LIMIT|SOURCE_MOVED|BASELINE_REVIEW|TARGET_MOVED)', str(exc)):
+                        code = str(exc)
+                    elif str(exc) == 'REMOTE_VERIFICATION_FAILED':
+                        code = str(exc)
+                elif isinstance(exc, SyncError):
                     message = str(exc)
                     if re.fullmatch(r'GIT_(?:CLONE|FETCH|INIT|CONFIG|REV_PARSE|FILTER_BRANCH|DIFF|APPLY|CAT_FILE|READ_TREE|RM|PUSH|COMMIT|ADD|CHECKOUT|LOG|LS_TREE|LS_FILES|MERGE_BASE|REMOTE)_FAILED', message):
                         code = message
