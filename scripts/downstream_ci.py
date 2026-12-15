@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """下游 CI 驗收：依確切事件身分唯讀查詢，公開輸出僅序號及分類。"""
 import argparse
+import concurrent.futures
 import collections
 import datetime as dt
 import json
@@ -139,21 +140,21 @@ def initial(row, dry):
 def monitor(api, rows, dry, budget=1800, interval=30, clock=time.monotonic, sleep=time.sleep):
     states = {r['slot']:initial(r,dry) for r in rows}
     deadline = clock()+budget
-    while any(v not in TERMINAL for v in states.values()):
-        for row in rows:
-            slot = row['slot']
-            if states[slot] in TERMINAL:
-                continue
-            if clock() >= deadline:
+    def poll(row):
+        if clock() >= deadline:
+            return row['slot'],states[row['slot']]
+        try:
+            return row['slot'],observe(api,row)
+        except Exception:
+            return row['slot'],'READ_ERROR'
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        while any(v not in TERMINAL for v in states.values()):
+            pending=[row for row in rows if states[row['slot']] not in TERMINAL]
+            for slot,value in pool.map(poll,pending):
+                states[slot]=value
+            if all(v in TERMINAL for v in states.values()) or clock() >= deadline:
                 break
-            try:
-                states[slot] = observe(api,row)
-            except Exception:
-                # 暫時 API 錯誤可在限時內重查；不可推定下游成功。
-                states[slot] = 'READ_ERROR'
-        if all(v in TERMINAL for v in states.values()) or clock() >= deadline:
-            break
-        sleep(min(interval,max(0,deadline-clock())))
+            sleep(min(interval,max(0,deadline-clock())))
     return {k:('UNVERIFIED' if v=='READ_ERROR' else v) for k,v in states.items()}
 
 

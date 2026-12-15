@@ -25,7 +25,7 @@
 | Secret | 用途 |
 |---|---|
 | CI_ROUTER_TOKEN | 現有組織 PAT |
-| UPSTREAM_CONFIG_JSON | 核准的同步清單、模式、頻率及暫停項目 |
+| UPSTREAM_CONFIG_JSON | 舊登錄首次遷移來源；索引 ready 後不再作正式清單 |
 | ROUTE_CONFIG_JSON | 私有 Runner 身分及保守額度門檻 |
 
 同步清單格式（虛構範例）：
@@ -68,9 +68,9 @@ Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列�
 
 新專案在私有預設分支新增 `.github/upstream-sync.json`，格式為 `{"schema":1,"enabled":true,"sync":{...原單筆同步設定...}}`；由現有每日 Onboarding 發現及驗證，無須逐案修改 Secret。中央索引存於既有私有控制資料專用分支，公開 Repo 不存專案資料。既有 Secret 僅作首次遷移來源及 bootstrap 正式 writer；索引 ready 後，以已驗證索引內的舊契約／暫停清單和各私有專案設定為準，不回退 Secret。首次遷移要求原每筆 active 登錄與實際專案設定完全相符（預設 provider/frequency 正規化），才寫入索引並讀回。原 paused 項目保持暫停，不會因設定檔出現而自動啟用。既有序號保留，新項目追加，刪除後不重用序號。
 
-每天完整分頁取得組織 Repo 清單，限可存取、未封存／停用、非 fork 的私有 Repo；每次只讀設定檔，使用 ETag 304 重用已驗證設定及 Blob SHA，不下載完整 Repo。正式同步讀索引並只重查已登錄設定及 Repo 身分，不重新全組織掃描；刪除設定或 enabled=false 停止同步。未發現的新 Repo 於下一次 Onboarding 納入，手動 key 仍沿用；無法確認設定或索引時停止，不將失權視為可寫入。管理者可用既有 Onboarding 手動正式入口提前發現，不新增排程。新 source-patch 或 afterSyncEvent 契約需中央先完成資格驗證，現有契約保持原樣；新追蹤模式可直接自主登錄。source-patch 排除專案登錄檔，避免上游變更登錄權限。
+每天完整分頁取得組織 Repo 清單，限可存取、未封存／停用、非 fork 的私有 Repo；每次只讀設定檔，使用 ETag 304 重用已驗證設定及 Blob SHA，不下載完整 Repo。正式同步僅分頁讀取組織 Repo metadata 以定位私有索引宿主，並只重查已登錄設定及 Repo 身分，不重新逐一掃描全組織設定；刪除設定或 enabled=false 停止同步。未發現的新 Repo 於下一次 Onboarding 納入，手動 key 仍沿用；無法確認設定或索引時停止，不將失權視為可寫入。管理者可用既有 Onboarding 手動正式入口提前發現，不新增排程。新 source-patch 或 afterSyncEvent 契約需中央先完成資格驗證，現有契約保持原樣；新追蹤模式可直接自主登錄。source-patch 排除專案登錄檔，避免上游變更登錄權限。
 
-來源同步最多三個獨立 process 並行，認證環境及工作區隔離，原來源時間上限調整至 90 分鐘，總 Job 140 分鐘；同一中央 concurrency group 禁止重疊寫入。下游驗收使用本次暫存設定及收據，清理／盤點沿用同一索引且保留目標及索引分支。無 Artifact，無新增 PAT／Secret。
+來源同步最多三個獨立 process 並行，認證環境及工作區隔離，原來源時間上限調整至 90 分鐘，總 Job 140 分鐘；同一中央 concurrency group 禁止重疊寫入。下游驗收最多四個並行唯讀查詢，使用本次暫存設定及收據，清理／盤點沿用同一索引且保留目標及索引分支。無 Artifact，無新增 PAT／Secret。
 
 ## 選擇性正式版本追蹤（selective-release-track）
 

@@ -164,7 +164,7 @@ def sync_patch(workdir, row, dry_run, receipt=None):
             raise SyncError('Source conflict (no push); reviewed integration required: '
                             + result.stderr.decode('utf-8', errors='replace').strip()[-240:])
     changes = output(dest, 'diff', '--cached', '--name-only')
-    if any(p.startswith('.github/workflows/') or p == '.github/upstream-sync.json' for p in changes.splitlines()):
+    if any(p.startswith('.github/workflows/') or p.lower() == '.github/upstream-sync.json' for p in changes.splitlines()):
         raise SyncError('Upstream workflow change reached staging; refusing push')
     state = {'schema': 1, 'repository': row['upstream'],
              'branch': row['upstreamBranch'], 'upstreamCommit': upstream_sha,

@@ -12,6 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+INDEX_HOST_KEY='e1d9d465f5d0e32d7eb714001ec797e55b4d0d503bbf739d49cc8c2898d8be3f'
 INDEX_BRANCH='upstream-registry-state'
 INDEX_PATH='registry.json'
 MANIFEST='.github/upstream-sync.json'
@@ -47,6 +48,7 @@ class Client:
         self.owner=owner
         self.api=Api(token)
         self.opener=urllib.request.build_opener(NoRedirect())
+        self._inventory=None
 
     def get(self,path,etag=None,method='GET',data=None):
         headers={'Authorization':'Bearer '+self.token,'Accept':'application/vnd.github+json',
@@ -74,9 +76,16 @@ class Client:
         return data
 
     def inventory(self):
-        rows=self.api.pages('orgs/'+self.owner+'/repos?type=all&per_page=100')
-        check(bool(rows))
-        return rows
+        if self._inventory is None:
+            self._inventory=self.api.pages('orgs/'+self.owner+'/repos?type=all&per_page=100')
+            check(bool(self._inventory))
+        return self._inventory
+
+    def index_host(self):
+        matches=[r['full_name'] for r in self.inventory() if hashlib.sha256(
+            r['full_name'].lower().encode('ascii')).hexdigest()==INDEX_HOST_KEY]
+        check(len(matches)==1)
+        return matches[0]
 
     def content(self,repo,path,ref,etag=None):
         url='repos/'+repo+'/contents/'+path+'?'+urllib.parse.urlencode({'ref':ref})
@@ -89,7 +98,7 @@ class Client:
         return code,json.loads(raw),data['sha'],tag
 
     def index(self):
-        repo=self.owner+'/DevTools-Center'
+        repo=self.index_host()
         info=self.repository(repo)
         check(info['private'] and not info['archived'] and not info['disabled'])
         code,data,sha,_=self.content(repo,INDEX_PATH,INDEX_BRANCH)
@@ -98,7 +107,7 @@ class Client:
         return data,sha
 
     def write_index(self,data,previous_sha):
-        repo=self.owner+'/DevTools-Center'
+        repo=self.index_host()
         check(self.repository(repo)['private'])
         raw=canonical(data)+b'\n'
         check(len(raw)<=MAX)
@@ -194,7 +203,6 @@ def discover(client,index,legacy,owner):
         return repo['full_name'],read_project(client,repo,prior.get(repo['full_name']),legacy,owner)
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
         cache=dict(pool.map(read,repos))
-    old_names={r['repository'] for r in legacy['repositories']}
     for old in legacy['repositories']:
         name=old['repository']
         entry=cache.get(name)
