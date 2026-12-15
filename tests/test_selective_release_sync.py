@@ -177,6 +177,25 @@ class SelectiveTests(unittest.TestCase):
         with self.assertRaises(sync.SyncError):
             self.invoke()
 
+    def test_tag_rewrite_during_preparation_fails_without_write(self):
+        original=sel.fetch_selected
+        def moved(*args,**kwargs):
+            value=original(*args,**kwargs)
+            if args[1]=='primary':
+                self.write(self.source,'src/main.cs',b'changed after resolve\n')
+                self.commit(self.source)
+                self.git(self.source,'tag','-f','v1.0.1')
+            return value
+        with patch.object(sel,'fetch_selected',side_effect=moved):
+            with self.assertRaisesRegex(sel.SelectiveError,'SELECTIVE_TAG_CHANGED'):
+                self.invoke()
+        self.assertIsNone(self.target_sha())
+
+    def test_direct_mode_rejects_nontracking_target(self):
+        self.row['targetBranch']='main'
+        with self.assertRaisesRegex(sel.SelectiveError,'SELECTIVE_CONFIG'):
+            sel.validate_selective(self.row)
+
     def test_github_release_filter_and_numeric_sort(self):
         p=self.row['releasePolicy']
         tags={'v1.0.1':self.first,'v1.0.2':'b'*40,'v1.0.10':'c'*40}

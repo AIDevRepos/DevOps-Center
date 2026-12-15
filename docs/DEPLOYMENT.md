@@ -66,7 +66,7 @@ Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列�
 
 ## 選擇性正式版本追蹤（selective-release-track）
 
-新增 GitHub 來源專用模式，僅寫入 `upstream-track`，不接收 `upstreamBranch` 或 `afterSyncEvent`。可明確選擇 `stable-tags`（原始官方 Repo 符合固定 major.minor.patch 的 Tag，包含 annotated tag 解參照）或 `github-releases`（另要求正式已發布、非 draft／prerelease 的 GitHub Release）。以固定系列及已核准 baseline Tag／完整 SHA 為下限，選取最高數字 patch，排除 preview、跨系列及降版；基準或已追蹤 Tag 被移動即停止。Tag 模式不宣稱存在 GitHub Releases 頁面。版本選擇不代表產品接受。
+新增 GitHub 來源專用模式，僅寫入 `upstream-track`，不接收 `upstreamBranch` 或 `afterSyncEvent`。可明確選擇 `stable-tags`（原始官方 Repo 符合固定 major.minor.patch 的 Tag，包含 annotated tag 解參照）或 `github-releases`（另要求正式已發布、非 draft／prerelease 的 GitHub Release）。以固定系列及已核准 baseline Tag／完整 SHA 為下限，選取最高數字 patch，排除 preview、跨系列及降版；基準或已追蹤 Tag 被移動即停止；同一次執行推送前再核對基準、上一版及候選 Tag，GitHub Release 模式亦重查發布狀態。既有追蹤分支的模式／版本系列／基準不可直接改寫，跨系列須另行審查遷移。Tag 模式不宣稱存在 GitHub Releases 頁面。版本選擇不代表產品接受。
 
 `UPSTREAM_CONFIG_JSON.repositories` 單筆虛構範例（沿用現有 Secret，勿覆蓋其他項目）：
 

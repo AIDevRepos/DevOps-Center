@@ -67,6 +67,11 @@ def tag_version(tag, policy):
 
 
 def validate_selective(row):
+    require(row.get('mode')==MODE and row.get('targetBranch')=='upstream-track'
+            and row.get('provider','github')=='github' and row.get('upstreamBranch') is None
+            and row.get('afterSyncEvent') is None and safe_repo(row.get('repository'))
+            and safe_repo(row.get('upstream')) and row['repository'].lower()!=row['upstream'].lower(),
+            'SELECTIVE_CONFIG')
     p=row.get('releasePolicy')
     require(isinstance(p,dict) and set(p)=={'refType','tagPrefix','series','baselineTag','baselineSha'},
             'SELECTIVE_CONFIG')
@@ -170,7 +175,7 @@ def choose_tag(tags,policy,old=None,released=None):
         require(tag in allowed and tags[tag]==old['releaseSha']
                 and tag_version(tag,policy) is not None,'SELECTIVE_TAG_CHANGED')
         floor=max(floor,tag_version(tag,policy))
-    choices=[t for t in allowed if tag_version(t,policy)>=floor]
+    choices=[t for t in allowed if tag_version(t,policy) is not None and tag_version(t,policy)>=floor]
     require(bool(choices),'SELECTIVE_TAG_INVALID')
     tag=max(choices,key=lambda t:tag_version(t,policy))
     return tag,tags[tag]
@@ -338,6 +343,16 @@ def sync_selective(workdir,row,dry_run,run,output,remote_branch_sha,repository_u
     initial_tags=tags()
     released=release_reader(row['upstream']) if policy['refType']=='github-releases' else None
     tag,sha=choose_tag(initial_tags,policy,previous,released)
+    def verify_refs():
+        current=tags()
+        require(current.get(policy['baselineTag'])==policy['baselineSha'] and current.get(tag)==sha
+                and (not previous or current.get(previous['releaseTag'])==previous['releaseSha']),
+                'SELECTIVE_TAG_CHANGED')
+        if policy['refType']=='github-releases':
+            confirmed=release_reader(row['upstream'])
+            require({policy['baselineTag'],tag}<=confirmed and
+                    (not previous or previous['releaseTag'] in confirmed),'SELECTIVE_TAG_CHANGED')
+        require(remote_branch_sha(dest,'origin',target)==old,'SELECTIVE_TARGET_MOVED')
     remaining=MAX_BYTES
     files=[]
     pins=[]
@@ -368,8 +383,7 @@ def sync_selective(workdir,row,dry_run,run,output,remote_branch_sha,repository_u
            'files':sorted(files,key=lambda f:f['targetPath'])}
     # 同一版及同一選擇範圍為 no change；來源與選擇變更在 Git diff 保留。
     if previous==state:
-        require(tags().get(tag)==sha and remote_branch_sha(dest,'origin',target)==old,
-                'SELECTIVE_TARGET_MOVED')
+        verify_refs()
         return 'no change',sha[:12]
     raw=(json.dumps(state,sort_keys=True,indent=2,ensure_ascii=True)+'\n').encode('ascii')
     stored=run(dest,'hash-object','-w','--stdin',stdin=raw,binary=True).stdout.decode('ascii').strip()
@@ -379,9 +393,7 @@ def sync_selective(workdir,row,dry_run,run,output,remote_branch_sha,repository_u
     run(dest,'update-index','-z','--index-info',stdin=''.join(index).encode('utf-8'),binary=True)
     tree=output(dest,'write-tree')
     require(SHA.fullmatch(tree),'SELECTIVE_TREE_INVALID')
-    require(tags().get(tag)==sha and tags().get(policy['baselineTag'])==policy['baselineSha'],
-            'SELECTIVE_TAG_CHANGED')
-    require(remote_branch_sha(dest,'origin',target)==old,'SELECTIVE_TARGET_MOVED')
+    verify_refs()
     if dry_run:
         return 'dry-run: selective release prepared',sha[:12]
     run(dest,'config','user.name','github-actions[bot]')
