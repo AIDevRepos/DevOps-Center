@@ -67,6 +67,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          ROUTER_TOKEN: ${{ secrets.router_token }}
           WATCHDOG_RUNNER_ENV: ${{ runner.environment }}
           WATCHDOG_RUN_ID: ${{ inputs.target_run_id }}
           WATCHDOG_QUEUE_ONLY: ${{ inputs.queued_stall_only }}

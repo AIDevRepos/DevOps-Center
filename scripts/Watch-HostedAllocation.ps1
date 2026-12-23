@@ -69,6 +69,48 @@ function Get-SafeAllocationFailure([object]$Run, [object[]]$Jobs) {
     return 'pre-run-hosted-allocation-failure'
 }
 
+# A mixed completed run contains useful receipts: never replay those jobs.
+# The VM watchdog can ask the central controller to re-observe and apply its
+# existing automatic policy, independently of the mixed run's fixed routing.
+# A pre-run allocation failure is NOT itself billing proof.
+function Get-SafeMixedAllocationFailure([object]$Run,[object[]]$Jobs) {
+    if ((Get-AllocationProblem $Run $Jobs 20 ([DateTimeOffset]::UtcNow)) -ne 'pre-run-hosted-allocation-failure') { return $null }
+    $routers=@($Jobs | Where-Object { [string]$_.name -match '(^|/)\s*Resolve organization CI runner mode$' })
+    if ($routers.Count -ne 1 -or $routers[0].conclusion -ne 'success') { return $null }
+    if (@($Jobs | Where-Object { $_.status -ne 'completed' -or $_.conclusion -notin @('success','skipped','failure') }).Count -gt 0) { return $null }
+    if (@($Jobs | Where-Object { $_.conclusion -eq 'success' -and [long]$_.id -ne [long]$routers[0].id }).Count -eq 0) { return $null }
+    return 'mixed-hosted-allocation-failure'
+}
+
+function Get-CompletedRecoveryAction([object]$Run,[object[]]$Jobs) {
+    if (Get-SafeAllocationFailure $Run $Jobs) { return 'rerun-all' }
+    if (Get-SafeMixedAllocationFailure $Run $Jobs) { return 'refresh-route-only' }
+    return $null
+}
+
+function Request-CentralRunnerRouteRefresh {
+    # The reusable workflow already receives the organization router secret.
+    # Use it ONLY to dispatch the single canonical central workflow in its
+    # existing automatic mode. Do not send private repository or run metadata,
+    # read billing directly here, patch route variables, or rerun any job.
+    if ([string]::IsNullOrWhiteSpace($env:ROUTER_TOKEN)) {
+        Write-Host 'WATCHDOG_MIXED_ROUTE_REFRESH_TOKEN_MISSING no_rerun=true'
+        return $false
+    }
+    $prior=$env:GH_TOKEN
+    try {
+        $env:GH_TOKEN=$env:ROUTER_TOKEN
+        & gh api -X POST 'repos/AIDevRepos/DevOps-Center/actions/workflows/runner-control.yml/dispatches' -f 'ref=main' -f 'inputs[mode]=automatic' 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host 'WATCHDOG_MIXED_ROUTE_REFRESH_REQUEST_FAILED no_rerun=true'
+            return $false
+        }
+        Write-Host 'WATCHDOG_MIXED_ROUTE_REFRESH_REQUESTED no_rerun=true controller_observes_billing_and_vm=true'
+        return $true
+    } finally {
+        $env:GH_TOKEN=$prior
+    }
+}
 
 # VM-only queue watchdog: stalled allocation is NOT proof of exhausted billing.
 function Get-SafeQueuedStall([object]$Run,[object[]]$Jobs,[string]$Name,[int]$Minutes,[DateTimeOffset]$Now) {
@@ -186,6 +228,10 @@ function Test-AllocationProblem {
     if (-not (Get-SafeAllocationFailure $safeRun @($routeJob,$failedHosted))) { throw 'Pinned Windows allocation failure missed.' }
     $failedHosted.labels=@('windows-latest')
     if (Get-SafeAllocationFailure $safeRun @($routeJob,$failedHosted,$passedHosted)) { throw 'Would rerun successful product job.' }
+    if ((Get-CompletedRecoveryAction $safeRun @($routeJob,$failedHosted,$passedHosted)) -ne 'refresh-route-only') { throw 'Mixed allocation must refresh route without replaying completed work.' }
+    if ((Get-CompletedRecoveryAction $safeRun @($routeJob,$failedHosted)) -ne 'rerun-all') { throw 'Safe original retry contract changed.' }
+    if (Get-CompletedRecoveryAction $safeRun @($routeJob,$failedHosted,$realFailure)) { throw 'Real product failure selected for route refresh.' }
+    if (Get-CompletedRecoveryAction $safeRun @($routeJob,$failedHosted,$runningJob)) { throw 'Running job selected for route refresh.' }
     if (Get-SafeAllocationFailure $safeRun @($routeJob,$failedHosted,$runningJob)) { throw 'Would interrupt running job.' }
     if (Get-SafeAllocationFailure $safeRun @($routeJob,$failedHosted,$realFailure)) { throw 'Would rerun compiler failure.' }
     if (Get-SafeAllocationFailure $safeRun @($failedHosted)) { throw 'Would rerun unrelated hosted workflow.' }
@@ -198,6 +244,8 @@ function Test-AllocationProblem {
     $safeRun.status='completed'
     $safeRun.run_attempt=2
     if (Get-SafeAllocationFailure $safeRun @($routeJob,$failedHosted)) { throw 'Would repeat automatic retry.' }
+    if (Get-CompletedRecoveryAction $safeRun @($routeJob,$failedHosted,$passedHosted)) { throw 'Would repeat mixed route refresh after attempt 1.' }
+    Write-Host 'WATCHDOG_MIXED_ROUTE_POLICY_PASS no_product_rerun=true real_failures_rejected=true repeated_attempt_rejected=true'
     Write-Host 'HOSTED_ALLOCATION_CLASSIFICATION_PASS platform/real-failure/mixed/retry/stall/recent/conservative'
 }
 function Invoke-GhJson([string]$Path) {
@@ -370,7 +418,39 @@ function Test-QueueLifecycleMock {
     }
 }
 
-if ($SelfTest) { Test-AllocationProblem; Test-SafeQueuedStall; Test-QueueLifecycleMock; exit 0 }
+function Test-MixedRouteRefreshMock {
+    $priorGhToken=$env:GH_TOKEN
+    $priorRouterToken=$env:ROUTER_TOKEN
+    $script:MockRefreshCount=0
+    $script:MockRefreshFail=$false
+    $env:GH_TOKEN='CALLER_TEST_NO_NETWORK'
+    $env:ROUTER_TOKEN='ROUTER_TEST_NO_NETWORK'
+    function gh {
+        $want=@('api','-X','POST','repos/AIDevRepos/DevOps-Center/actions/workflows/runner-control.yml/dispatches','-f','ref=main','-f','inputs[mode]=automatic')
+        if (($args -join '|') -cne ($want -join '|') -or $env:GH_TOKEN -cne 'ROUTER_TEST_NO_NETWORK') {
+            throw 'Mock mixed recovery received unsafe request or credentials.'
+        }
+        $script:MockRefreshCount++
+        $global:LASTEXITCODE=if($script:MockRefreshFail){1}else{0}
+    }
+    try {
+        $env:ROUTER_TOKEN=''
+        if (Request-CentralRunnerRouteRefresh) { throw 'Missing token must not dispatch.' }
+        if ($script:MockRefreshCount -ne 0) { throw 'Missing token wrote to GH.' }
+        $env:ROUTER_TOKEN='ROUTER_TEST_NO_NETWORK'
+        if (-not (Request-CentralRunnerRouteRefresh)) { throw 'Expected fixed central automatic dispatch.' }
+        if ($script:MockRefreshCount -ne 1 -or $env:GH_TOKEN -cne 'CALLER_TEST_NO_NETWORK') { throw 'Route refresh or caller token restoration invalid.' }
+        $script:MockRefreshFail=$true
+        if (Request-CentralRunnerRouteRefresh) { throw 'Failed central dispatch was accepted.' }
+        if ($script:MockRefreshCount -ne 2 -or $env:GH_TOKEN -cne 'CALLER_TEST_NO_NETWORK') { throw 'Failed refresh did not restore caller token.' }
+        Write-Host 'WATCHDOG_MIXED_ROUTE_DISPATCH_MOCK_PASS fixed_target=true no_product_writes=true caller_token_restored=true real_api_calls=0'
+    } finally {
+        $env:GH_TOKEN=$priorGhToken
+        $env:ROUTER_TOKEN=$priorRouterToken
+    }
+}
+
+if ($SelfTest) { Test-AllocationProblem; Test-SafeQueuedStall; Test-QueueLifecycleMock; Test-MixedRouteRefreshMock; exit 0 }
 Assert-WatchdogMode ([bool]$CompletedFailureOnly) ([bool]$QueuedStallOnly)
 if (-not $CompletedFailureOnly -and -not $QueuedStallOnly) { throw 'WATCHDOG_EXACT_SAFE_MODE_REQUIRED' }
 if ($DryRun -and -not $QueuedStallOnly) { throw 'DRY_RUN_SUPPORTED_ONLY_FOR_QUEUED_STALL' }
@@ -386,14 +466,15 @@ $run = Invoke-GhJson "repos/$repo/actions/runs/$TargetRunId"
 if ([long]$run.id -ne $TargetRunId -or [string]$run.name -cne $TargetWorkflowName) { exit 0 }
 $jobsJson = Invoke-GhJson "repos/$repo/actions/runs/$TargetRunId/jobs?per_page=100&filter=latest"
 if ([int]$jobsJson.total_count -gt @($jobsJson.jobs).Count) { exit 0 }
-if (-not (Get-SafeAllocationFailure $run @($jobsJson.jobs))) { exit 0 }
+$recovery=Get-CompletedRecoveryAction $run @($jobsJson.jobs)
+if (-not $recovery) { exit 0 }
 # Recheck exact run identity, source and all jobs immediately before rerun.
 $current = Invoke-GhJson "repos/$repo/actions/runs/$TargetRunId"
 $fresh = Invoke-GhJson "repos/$repo/actions/runs/$TargetRunId/jobs?per_page=100&filter=latest"
 if ([long]$current.id -ne $TargetRunId -or [string]$current.name -cne $TargetWorkflowName -or
     [string]$current.head_sha -cne [string]$run.head_sha -or
     [int]$fresh.total_count -gt @($fresh.jobs).Count -or
-    -not (Get-SafeAllocationFailure $current @($fresh.jobs))) { exit 0 }
+    (Get-CompletedRecoveryAction $current @($fresh.jobs)) -cne $recovery) { exit 0 }
 if ($current.event -eq 'pull_request') {
     $prs = @($current.pull_requests)
     if ($prs.Count -ne 1) { exit 0 }
@@ -404,6 +485,12 @@ if ($current.event -eq 'pull_request') {
     $branchRef = [uri]::EscapeDataString([string]$current.head_branch)
     $head = Invoke-GhJson "repos/$repo/branches/$branchRef"
     if (-not (Test-PushHeadCurrent $current $head)) { exit 0 }
+}
+if ($recovery -eq 'refresh-route-only') {
+    # Preserve all valid receipts from this workflow. The central controller
+    # observes current capacity independently and routes future compatible CI.
+    if (-not (Request-CentralRunnerRouteRefresh)) { exit 1 }
+    exit 0
 }
 & gh api -X POST "repos/$repo/actions/runs/$TargetRunId/rerun" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Safe completed-run rerun was not accepted.' }

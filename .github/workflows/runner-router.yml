@@ -16,6 +16,9 @@ on:
         value: ${{ jobs.route.outputs.mode }}
       runner_json:
         value: ${{ jobs.route.outputs.runner_json }}
+      receipt_runner_json:
+        description: Private VM for orchestration-only receipt jobs, opt-in by caller
+        value: ${{ jobs.route.outputs.receipt_runner_json }}
       taipei_date:
         value: ${{ jobs.route.outputs.taipei_date }}
       billing_period:
@@ -33,6 +36,7 @@ jobs:
     outputs:
       mode: ${{ steps.route.outputs.mode }}
       runner_json: ${{ steps.route.outputs.runner_json }}
+      receipt_runner_json: ${{ steps.route.outputs.receipt_runner_json }}
       taipei_date: ${{ steps.route.outputs.taipei_date }}
       billing_period: ${{ steps.route.outputs.billing_period }}
     steps:
@@ -45,5 +49,8 @@ jobs:
           $utc = [DateTimeOffset]::UtcNow
           "mode=$env:MODE" >> $env:GITHUB_OUTPUT
           "runner_json=$runner" >> $env:GITHUB_OUTPUT
+          # Pure summary jobs may opt out of the product route. They can wait
+          # for the private VM if hosted allocation runs out after the tests.
+          'receipt_runner_json=["self-hosted","Windows","X64"]' >> $env:GITHUB_OUTPUT
           "taipei_date=$($utc.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-dd'))" >> $env:GITHUB_OUTPUT
           "billing_period=$($utc.ToString('yyyy-MM'))" >> $env:GITHUB_OUTPUT
