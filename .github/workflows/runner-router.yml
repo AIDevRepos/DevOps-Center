@@ -31,7 +31,7 @@ jobs:
     name: Resolve organization CI runner mode
     # Executed in the private caller, not as a public controller job.
     if: github.repository_owner == 'AIDevRepos' && github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ fromJSON((inputs.bootstrap_mode == 'self-hosted' || vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' || (fromJSON(github.run_attempt) > 1 && (github.event_name == 'push' || github.event_name == 'pull_request'))) && '["self-hosted","Windows","X64"]' || '"windows-latest"') }}
+    runs-on: ${{ fromJSON(github.repository == 'AIDevRepos/Kestrel-FX' && '["self-hosted","Windows","X64","kfx-default-windows"]' || (inputs.bootstrap_mode == 'self-hosted' || vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' || (fromJSON(github.run_attempt) > 1 && (github.event_name == 'push' || github.event_name == 'pull_request'))) && '["self-hosted","Windows","X64"]' || '"windows-latest"') }}
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.route.outputs.mode }}
@@ -43,14 +43,23 @@ jobs:
       - id: route
         shell: pwsh
         env:
-          MODE: ${{ (inputs.bootstrap_mode == 'self-hosted' || vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' || (fromJSON(github.run_attempt) > 1 && (github.event_name == 'push' || github.event_name == 'pull_request'))) && 'self-hosted' || 'github-hosted' }}
+          MODE: ${{ (github.repository == 'AIDevRepos/Kestrel-FX' || (inputs.bootstrap_mode == 'self-hosted' || vars.CI_ROUTER_BOOTSTRAP == 'self-hosted' || (fromJSON(github.run_attempt) > 1 && (github.event_name == 'push' || github.event_name == 'pull_request')))) && 'self-hosted' || 'github-hosted' }}
+          CALLER_REPO: ${{ github.repository }}
+          ACTUAL_RUNNER: ${{ runner.name }}
+          ACTUAL_KIND: ${{ runner.environment }}
         run: |
           $runner = if ($env:MODE -eq 'self-hosted') { '["self-hosted","Windows","X64"]' } else { '"windows-latest"' }
+          $receiptRunner = '["self-hosted","Windows","X64"]'
+          if ($env:CALLER_REPO -ceq 'AIDevRepos/Kestrel-FX') {
+            if ($env:ACTUAL_KIND -cne 'self-hosted' -or $env:ACTUAL_RUNNER -cnotin @('GH-SRV2019-RUNN','GH-SRV2022-RUNN')) { throw 'Kestrel-FX default route must use Server 2019 or 2022.' }
+            $runner = '["self-hosted","Windows","X64","kfx-default-windows"]'
+            $receiptRunner = $runner
+          }
           $utc = [DateTimeOffset]::UtcNow
           "mode=$env:MODE" >> $env:GITHUB_OUTPUT
           "runner_json=$runner" >> $env:GITHUB_OUTPUT
           # Pure summary jobs may opt out of the product route. They can wait
           # for the private VM if hosted allocation runs out after the tests.
-          'receipt_runner_json=["self-hosted","Windows","X64"]' >> $env:GITHUB_OUTPUT
+          "receipt_runner_json=$receiptRunner" >> $env:GITHUB_OUTPUT
           "taipei_date=$($utc.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-dd'))" >> $env:GITHUB_OUTPUT
           "billing_period=$($utc.ToString('yyyy-MM'))" >> $env:GITHUB_OUTPUT
