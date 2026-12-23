@@ -1,5 +1,43 @@
-param([ValidateSet('observe','verify-write','automatic','apply-vm','apply-hosted')][string]$Mode = 'observe')
+param([ValidateSet('observe','verify-write','automatic','apply-vm','apply-hosted')][string]$Mode = 'observe',[switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
+
+function Get-AutomaticRunnerRoute([string]$Recommendation,[string]$BillingStatus,[string]$VmStatus) {
+    if ($BillingStatus -ne 'READ_OK') { return $null }
+    switch ($Recommendation) {
+        'VM_ADVISED' {
+            if ($VmStatus -in @('ONLINE_IDLE','ONLINE_BUSY')) { return 'self-hosted' }
+        }
+        'LOW_HEADROOM_VM_OFFLINE' {
+            # Known registered VM temporarily offline: queue compatible work
+            # on it instead of exhausting more hosted capacity. It can resume
+            # when the runner reconnects, even if the next schedule is delayed.
+            if ($VmStatus -eq 'OFFLINE') { return 'self-hosted' }
+        }
+        'GITHUB_HOSTED_ESTIMATED' { return 'github-hosted' }
+    }
+    return $null
+}
+function Test-AutomaticRunnerRoute {
+    $cases=@(
+        @{R='VM_ADVISED'; B='READ_OK'; V='ONLINE_IDLE'; E='self-hosted'},
+        @{R='VM_ADVISED'; B='READ_OK'; V='ONLINE_BUSY'; E='self-hosted'},
+        @{R='LOW_HEADROOM_VM_OFFLINE'; B='READ_OK'; V='OFFLINE'; E='self-hosted'},
+        @{R='LOW_HEADROOM_VM_OFFLINE'; B='READ_OK'; V='NOT_FOUND'; E=$null},
+        @{R='LOW_HEADROOM_VM_OFFLINE'; B='READ_FAILED'; V='OFFLINE'; E=$null},
+        @{R='LOW_HEADROOM_VM_OFFLINE'; B='READ_OK'; V='UNKNOWN'; E=$null},
+        @{R='VM_ADVISED'; B='READ_OK'; V='OFFLINE'; E=$null},
+        @{R='REVIEW_REQUIRED'; B='READ_OK'; V='OFFLINE'; E=$null},
+        @{R='REVIEW_REQUIRED'; B='READ_FAILED'; V='ONLINE_IDLE'; E=$null},
+        @{R='GITHUB_HOSTED_ESTIMATED'; B='READ_OK'; V='OFFLINE'; E='github-hosted'},
+        @{R='GITHUB_HOSTED_ESTIMATED'; B='READ_FAILED'; V='ONLINE_IDLE'; E=$null}
+    )
+    foreach ($case in $cases) {
+        $actual=Get-AutomaticRunnerRoute $case.R $case.B $case.V
+        if ($actual -cne $case.E) { throw 'Unexpected automatic route decision.' }
+    }
+    Write-Host "RUNNER_CONTROL_POLICY_SELFTEST_PASS cases=$($cases.Count) offline_queue=true unknown_hold=true no_writes=true"
+}
+if ($SelfTest) { Test-AutomaticRunnerRoute; exit 0 }
 try {
     $config = $env:ROUTE_CONFIG_JSON | ConvertFrom-Json
     if (-not $config.runnerName -or -not $env:GH_TOKEN) { throw 'Missing configuration.' }
@@ -35,10 +73,10 @@ try {
     } elseif ($Mode -eq 'automatic') {
         # Unknown billing/VM status is not quota evidence. Never modify payment
         # or budget settings. Recovery uses the current UTC billing month.
-        switch ($report.recommendation) {
-            'VM_ADVISED' { $desired = 'self-hosted' }
-            'GITHUB_HOSTED_ESTIMATED' { $desired = 'github-hosted' }
-            default { Write-Host 'ROUTE_HELD_UNKNOWN_OR_UNAVAILABLE'; exit 0 }
+        $desired = Get-AutomaticRunnerRoute $report.recommendation $billingStatus $vmStatus
+        if (-not $desired) { Write-Host 'ROUTE_HELD_UNKNOWN_OR_UNAVAILABLE'; exit 0 }
+        if ($report.recommendation -eq 'LOW_HEADROOM_VM_OFFLINE') {
+            Write-Host 'ROUTE_WAITING_KNOWN_VM_RECONNECT'
         }
     } elseif ($Mode -eq 'apply-vm') {
         if ($vmStatus -notin @('ONLINE_IDLE','ONLINE_BUSY')) { throw 'VM availability not verified.' }

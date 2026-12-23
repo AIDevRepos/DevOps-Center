@@ -44,7 +44,7 @@ Runner 設定（虛構範例）：
 {"runnerName":"example-runner","safetyReserveUsd":1,"expectedWindowsMinutes":30}
 ```
 
-控制器讀取 UTC 當月計費及 VM 狀態。若估算額度偏低且 VM 在線，將既有私有範圍 `CI_ROUTER_BOOTSTRAP` 設為 self-hosted；估算足夠時設為 github-hosted。未知狀態保持原路由，不改預算、付款或 Runner Group。此為保守試算，不是 GitHub 核定餘額或必然可配置 Hosted 的保證；UTC 新月份使用新月份資料判斷。私有呼叫端在 runs-on 配置前使用該變數。私有 push／PR 完整重跑（attempt > 1）直接選 VM，不依正常組織路由。
+控制器讀取 UTC 當月計費及 VM 狀態。若估算額度偏低且已識別的 VM 在線或暫時離線，將既有私有範圍 `CI_ROUTER_BOOTSTRAP` 設為 self-hosted；離線時相容工作等待該 VM 恢復，避免再消耗 Hosted 額度。估算足夠時設為 github-hosted；未知額度或未知／未找到 VM 的低額度狀態保持原路由，不改預算、付款或 Runner Group。此為保守試算，不是 GitHub 核定餘額或必然可配置 Hosted 的保證；UTC 新月份使用新月份資料判斷。控制器程式變更推至 main 時，先執行觀察器與選路純政策測試，再依實際資料自動套用；手動 verify-write 仍只驗原值。私有呼叫端在 runs-on 配置前使用該變數。私有 push／PR 完整重跑（attempt > 1）直接選 VM，不依正常組織路由。
 
 Watchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列；保留來源新鮮度檢查、單次重試及取消確認，不將真正產品／測試失敗視為配置失敗。排隊不是額度耗盡證據。CI 導入維持建立待審 PR，不自動合併；公開日誌只輸出彙總。實際額度耗盡造成的長時間佇列尚無此次遷移的實例驗證。
 
