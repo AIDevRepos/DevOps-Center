@@ -6,7 +6,7 @@
 
 | Workflow | 觸發方式（台灣時間） | 執行環境 |
 |---|---|---|
-| upstream-sync | 每週日 17:00（同步成功後接續清理）、每月 1 日 09:17（僅同步）、手動（僅同步） | 公開標準 Linux Runner |
+| upstream-sync | 每週日 17:00（同步成功後接續清理）、17:10 後既有中央 Runner control 完成事件之補跑、每月 1 日 09:17（僅同步）、手動（僅同步） | 公開標準 Linux Runner |
 | runner-control | 每小時第 7、22、37、52 分鐘；手動 | 公開標準 Linux Runner |
 | org-ci-onboarding | 每日 10:37、手動、程式變更時 dry run | 公開標準 Linux Runner |
 | qualification | scripts/tests/qualification 的 main push、手動 | 公開標準 Linux Runner，離線測試 |
@@ -36,7 +36,7 @@
 
 保留 `source-patch`、`sanitized-track`、`snapshot-track` 三種既有模式；暫停中的 `source-mirror` 不自動啟用。`fast-forward-track` 先比較遠端 SHA，拒絕分歧歷史及來源 Workflow 歷史，並讀回目標驗證。只有核准的 main 目標可採 source-patch；其他模式不合併產品分支。已設定下游事件的專案，僅在確認 sanitized-track 結果後發送，dry run 不發送；交接失敗不回滾已驗證來源，產品整合及測試由接收端負責。
 
-手動同步可選 all／weekly／monthly 或指定非公開清單序號；私有轉送端使用不直接顯示名稱的 hash 選擇器。手動預設為正式同步，取消 apply 即 dry run。接受 dispatch 不等於工作已完成。一般 push 不再觸發一次性正式同步。定期與手動寫入使用同一 concurrency group。
+手動同步可選 all／weekly／monthly 或指定非公開清單序號；私有轉送端使用不直接顯示名稱的 hash 選擇器。手動預設為正式同步，取消 apply 即 dry run。接受 dispatch 不等於工作已完成。一般 push 不觸發正式同步；只有中央同步 workflow／週期閘門修復的 main push 才能在每週補跑窗口內接續缺漏週期。定期、補跑與手動寫入使用同一 concurrency group。
 
 Runner 設定（虛構範例）：
 
@@ -47,6 +47,10 @@ Runner 設定（虛構範例）：
 控制器讀取 UTC 當月計費及 VM 狀態。若估算額度偏低且已識別的 VM 在線或暫時離線，將既有私有範圍 `CI_ROUTER_BOOTSTRAP` 設為 self-hosted；離線時相容工作等待該 VM 恢復，避免再消耗 Hosted 額度。估算足夠時設為 github-hosted；未知額度或未知／未找到 VM 的低額度狀態保持原路由，不改預算、付款或 Runner Group。此為保守試算，不是 GitHub 核定餘額或必然可配置 Hosted 的保證；UTC 新月份使用新月份資料判斷。控制器程式變更推至 main 時，先執行觀察器與選路純政策測試，再依實際資料自動套用；手動 verify-write 仍只驗原值。私有呼叫端在 runs-on 配置前使用該變數。私有 push／PR 完整重跑（attempt > 1）直接選 VM，不依正常組織路由。
 
 Watchdog 對已成功的產品工作保留其有效結果；只有真正未配置且無成功 product job 的安全情況才會完整重跑。已完成的混合狀態（所有失敗皆無 runner/steps、至少一個產品工作已成功、原始來源仍有效）不取消、不重跑，僅由已存在的私有 VM watchdog 以既有 router token 向中央 runner-control 的固定 automatic dispatch 請求重新觀察，中央仍自行驗證額度與 VM 才更新；不傳私有 run 資料、不直接改變組織變數、不追加權限。實際產品失敗、來源漂移或重試 attempt > 1 不派送。若 token 不可用／dispatch 被拒絕明確留失敗收據，不改用寬鬆路徑。\n\n純彙總／驗收收據 job 可選擇新 Router output `receipt_runner_json`，固定既有私有 Windows VM（離線時等待）；產品編譯、動態測試及容器環境仍使用原 `runner_json` 或明確必要平台。現有 caller 須按個別 Workflow 逐一採用，不能把彙總輸出當作產品環境替代，也不為採用而重新跑成功的既有產品測試。\n\nWatchdog 區分已完成的配置前失敗與至少 30 分鐘的未配置佇列；保留來源新鮮度檢查、單次重試及取消確認，不將真正產品／測試失敗視為配置失敗。排隊不是額度耗盡證據。CI 導入維持建立待審 PR，不自動合併；公開日誌只輸出彙總。實際額度耗盡造成的長時間佇列尚無此次遷移的實例驗證。
+
+### 定期觸發缺漏補救（2026-12-27）
+
+週日 17:00 既有正式 cron 保留，不另建 cron。若本週尚無來源成功收據，自 17:10 至 48 小時內，既有中央 Runner control 的 `schedule` 完成事件可補跑；只接受同中央repo、main、固定 workflow ID 的事件，絕不 checkout 前一個觸發 workflow 提供的分支。另有同步規則修復的精確 main push 作本週補救；普通程式 push 不觸發。補跑是正式 **weekly apply**，與原自動週同步同一 concurrency group 和同一來源／下游／清理流程。使用僅 actions:read 的 GitHub token 核本週同一控制器實際 source step receipts，成功一次即跳過後來的原排程或補跑，來源失敗最多兩次實際嘗試；下游紅燈不能令已成功來源重複。手動及每月同步保持原行為，不算自動週期。查詢錯誤 fail closed；工作記錄要區分 schedule／watchdog／repair、source、downstream、cleanup。
 
 組織清理依 2026-12-02 核准的每週七天政策，接在每週日同步成功後的同一 Workflow 內執行，不另設排程。每月及手動同步不觸發刪除；同步失敗時本次跳過清理。詳細保留及清理規則見[組織維護與清理規則](MAINTENANCE.md)。
 

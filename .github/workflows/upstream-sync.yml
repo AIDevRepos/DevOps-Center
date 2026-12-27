@@ -1,10 +1,20 @@
 name: Organization upstream synchronization
+run-name: ${{ github.event_name == 'schedule' && (github.event.schedule == '0 9 * * SUN' && 'upstream-sync/weekly-scheduled' || 'upstream-sync/monthly-scheduled') || (github.event_name == 'workflow_run' && 'upstream-sync/weekly-watchdog') || (github.event_name == 'push' && 'upstream-sync/weekly-repair') || 'upstream-sync/manual' }}
 
 on:
   # Weekly Sunday 17:00 and monthly day 1 09:17, Taipei time.
   schedule:
     - cron: '0 9 * * SUN'
     - cron: '17 1 1 * *'
+  # Recover a missed weekly schedule via an already-running independent event.
+  # A repair commit can catch up the current missed week, never an ordinary push.
+  workflow_run:
+    workflows: ['Organization runner control']
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/upstream-sync.yml', 'scripts/upstream_weekly_gate.py', 'tests/test_upstream_weekly_gate.py']
   workflow_dispatch:
     inputs:
       cohort:
@@ -27,33 +37,43 @@ on:
 
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: upstream-sync-controller
   cancel-in-progress: false
 jobs:
   sync:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'AIDevRepos/DevOps-Center' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.workflow_id == 436914445))
     runs-on: ubuntu-latest
     timeout-minutes: 140
     outputs:
       source_status: ${{ steps.source.outcome }}
+      weekly: ${{ steps.gate.outputs.weekly }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Check weekly due and prior source receipt
+        id: gate
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: python3 scripts/upstream_weekly_gate.py
       - name: Local Git regressions
+        if: steps.gate.outputs.allowed == 'true'
         run: python3 -m unittest discover -s tests -v
       - name: Synchronize configured targets
         id: source
+        if: steps.gate.outputs.allowed == 'true'
         timeout-minutes: 90
         env:
           GH_SYNC_TOKEN: ${{ secrets.CI_ROUTER_TOKEN }}
           UPSTREAM_CONFIG_JSON: ${{ secrets.UPSTREAM_CONFIG_JSON }}
           UPSTREAM_REGISTRY: '1'
-          SYNC_COHORT: ${{ github.event_name == 'schedule' && (github.event.schedule == '17 1 1 * *' && 'monthly' || 'weekly') || inputs.cohort || 'all' }}
+          SYNC_COHORT: ${{ steps.gate.outputs.weekly == 'true' && 'weekly' || github.event_name == 'schedule' && 'monthly' || inputs.cohort || 'all' }}
           SYNC_SLOT: ${{ inputs.slot || '0' }}
           SYNC_KEY: ${{ inputs.key || '' }}
-          SYNC_APPLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) }}
+          SYNC_APPLY: ${{ steps.gate.outputs.weekly == 'true' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.apply) }}
         shell: bash
         run: |
           set -euo pipefail
@@ -74,12 +94,13 @@ jobs:
   weekly-cleanup:
     name: 每週分支及 Actions 紀錄清理
     needs: sync
-    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && github.event.schedule == '0 9 * * SUN' && needs.sync.outputs.source_status == 'success' }}
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && needs.sync.outputs.weekly == 'true' && needs.sync.outputs.source_status == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: 清理滿七天且符合保留條件的資源
         env:
