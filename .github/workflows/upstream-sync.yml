@@ -3,7 +3,7 @@ name: Organization upstream synchronization
 on:
   # Weekly Sunday 11:17 and monthly day 1 09:17, Taipei time.
   schedule:
-    - cron: '17 3 * * 0'
+    - cron: '17 3 * * SUN'
     - cron: '17 1 1 * *'
   workflow_dispatch:
     inputs:
@@ -74,7 +74,7 @@ jobs:
   weekly-cleanup:
     name: 每週分支及 Actions 紀錄清理
     needs: sync
-    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && github.event.schedule == '17 3 * * 0' && needs.sync.outputs.source_status == 'success' }}
+    if: ${{ always() && !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'schedule' && github.event.schedule == '17 3 * * SUN' && needs.sync.outputs.source_status == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
