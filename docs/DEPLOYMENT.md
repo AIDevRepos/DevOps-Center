@@ -6,7 +6,7 @@
 
 | Workflow | 觸發方式（台灣時間） | 執行環境 |
 |---|---|---|
-| upstream-sync | 每週日 11:17（同步成功後接續清理）、每月 1 日 09:17（僅同步）、手動（僅同步） | 公開標準 Linux Runner |
+| upstream-sync | 每週日 17:00（同步成功後接續清理）、每月 1 日 09:17（僅同步）、手動（僅同步） | 公開標準 Linux Runner |
 | runner-control | 每小時第 7、22、37、52 分鐘；手動 | 公開標準 Linux Runner |
 | org-ci-onboarding | 每日 10:37、手動、程式變更時 dry run | 公開標準 Linux Runner |
 | qualification | scripts/tests/qualification 的 main push、手動 | 公開標準 Linux Runner，離線測試 |
